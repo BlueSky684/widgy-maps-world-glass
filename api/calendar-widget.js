@@ -1,3 +1,5 @@
+import {dayPanel} from '../lib/calendar-bridge/day-panel.js';
+import {eventTimes} from '../lib/calendar-bridge/event-times.js';
 import {unifiedAgenda} from '../lib/calendar-bridge/unified-agenda.js';
 import {resilientEvents} from '../lib/calendar-bridge/resilient-events.js';
 import {createHash} from 'node:crypto';
@@ -61,7 +63,8 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    if (!['today','dots'].includes(view)) throw new BridgeError('invalid_view');
+    const selectedDays=view==='day-panel-v1';
+    if (!selectedDays && !['today','dots'].includes(view)) throw new BridgeError('invalid_view');
     const bounds=url.searchParams.get('bounds') || 'full';
     if(!['full','grid'].includes(bounds) || (view!=='dots' && bounds!=='full'))throw new BridgeError('invalid_bounds');
     const raw=url.searchParams.get('offset') || '0';
@@ -82,7 +85,7 @@ export default async function handler(req,res) {
       sources:{google:state.sources.filter(s=>s.provider==='google').length,
         icloud:state.sources.filter(s=>s.provider==='icloud').length,
         holidays:state.sources.filter(s=>s.provider==='apple-holidays').length}});
-    const isolated=view==='dots' || nativeMetadata;
+    const isolated=view==='dots' || nativeMetadata || selectedDays;
     const fastAnnual=isolated || url.searchParams.get('reuse')==='year-v2';
     const annual=fastAnnual || url.searchParams.get('reuse')==='year-v1';
     const pooled=annual || url.searchParams.get('reuse')==='months-v1';
@@ -104,7 +107,7 @@ export default async function handler(req,res) {
     };
     let provider;
     try {
-      provider=isolated?await resilientEvents(createHash('sha256').update(token).digest('hex'),state,window,providerWindow,{requireFresh:nativeMetadata}):annual?await readYearRange(key,
+      provider=isolated?await resilientEvents(createHash('sha256').update(token).digest('hex'),state,window,providerWindow,{requireFresh:nativeMetadata || selectedDays}):annual?await readYearRange(key,
         ()=>fastAnnual?cachedAnnualEvents(key,()=>fetchProviderWindow(providerWindow),{
           requireFresh:view==='today',
           prepareSnapshot:candidate=>yearPreparedDaysFor(candidate,candidate.events,window,providerWindow),
@@ -139,6 +142,18 @@ export default async function handler(req,res) {
     const preparedDays=annual && view==='dots' && viewEntry[pngKey]?undefined:
       annual && !provider.rangeFallback?yearPreparedDaysFor(renderEntry,events,window,providerWindow):
       preparedDaysFor(viewEntry,events,window);
+    if(selectedDays){
+      // Keep personal titles out of caches. A stale or partial provider
+      // result must never look like a confirmed empty calendar.
+      res.setHeader('Cache-Control','private, no-store');
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      res.setHeader('X-Calendar-Panel','day-panel-v1');
+      const fresh=!provider.missingSources && !provider.staleSources &&
+        provider.availability==='current' && entry.until>Date.now();
+      const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone)) : {source:'unavailable'};
+      report('prepared',{status:200,responseMs:Math.round((performance.now()-responseStarted)*10)/10});
+      return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
+    }
     if(view==='today'){
       // Reuse date parsing, ordering and overlap indexing, not the timed Home
       // snapshot: NOW/NEXT EVENT and generatedAt still use the current instant.
@@ -181,6 +196,10 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
+    if(trace.view==='day-panel-v1' && (stage==='provider' || stage==='response')){
+      res.setHeader('Cache-Control','private, no-store');
+      return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});
+    }
     return res.status(error instanceof BridgeError?error.status:502).json({
       ...(compactAgenda?homeAgendaFields(null):{}),
       ...(nativeFields && sourceTimes?sourceTimeFields(null):{}),

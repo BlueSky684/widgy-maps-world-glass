@@ -1,6 +1,9 @@
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import vm from 'node:vm';
+import {dayPanel} from '../../lib/calendar-bridge/day-panel.js';
+import {eventTimes} from '../../lib/calendar-bridge/event-times.js';
+import {sourceZone} from '../../lib/calendar-bridge/source-timezones.js';
 import {BridgeError,privateHeaders} from '../../lib/calendar-bridge/security.js';
 import {icalEvents,monthWindow,renderDots} from '../../lib/calendar-bridge/dots.js';
 import {calendarGrid} from '../../lib/calendar-bridge/calendar-grid.js';
@@ -33,7 +36,7 @@ export function calendarHandler({now,remote,background,readEvents,unseal,renderD
     cachedEvents:createProviderCache(cacheOptions),cachedAnnualEvents:createAnnualProviderCache(cacheOptions),
     resilientEvents:createResilientEvents({...cacheOptions,read:readEvents}),
     preparedDaysFor,widgetSnapshot,widgyFields,homeAgenda,homeAgendaFields,
-    unseal,readEvents,renderDots
+    unseal,readEvents,renderDots,dayPanel,eventTimes,sourceZone
   });
 }
 
