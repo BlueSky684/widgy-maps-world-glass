@@ -63,7 +63,7 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    const selectedDays=view==='day-panel-v1';
+    const selectedDays=view==='day-panel-v1' || view==='day-panel-v2';
     if (!selectedDays && !['today','dots'].includes(view)) throw new BridgeError('invalid_view');
     const bounds=url.searchParams.get('bounds') || 'full';
     if(!['full','grid'].includes(bounds) || (view!=='dots' && bounds!=='full'))throw new BridgeError('invalid_bounds');
@@ -147,10 +147,11 @@ export default async function handler(req,res) {
       // result must never look like a confirmed empty calendar.
       res.setHeader('Cache-Control','private, no-store');
       res.setHeader('Content-Type','application/json; charset=utf-8');
-      res.setHeader('X-Calendar-Panel','day-panel-v1');
+      res.setHeader('X-Calendar-Panel',view);
       const fresh=!provider.missingSources && !provider.staleSources &&
         provider.availability==='current' && entry.until>Date.now();
-      const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone)) : {source:'unavailable'};
+      const month=view==='day-panel-v2' ? window.month : null;
+      const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone),month) : {source:'unavailable'};
       report('prepared',{status:200,responseMs:Math.round((performance.now()-responseStarted)*10)/10});
       return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
     }
@@ -196,7 +197,7 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
-    if(trace.view==='day-panel-v1' && (stage==='provider' || stage==='response')){
+    if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2') && (stage==='provider' || stage==='response')){
       res.setHeader('Cache-Control','private, no-store');
       return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});
     }

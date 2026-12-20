@@ -110,3 +110,92 @@ assert.equal(partial.body.source,'unavailable')
 assert.equal(partial.body.s23,undefined)
 assert.ok(!/Example appointment|Hidden detail|token=|day_zone=/.test(log.join('\n')))
 console.log('PASS authenticated handler fixture, 13 months, partial source, cache, no private data in logs')
+
+// V2 delivers the actual month in 31 reusable slots. No neighboring
+// title, duration or color may leak in through the padding cells.
+import {monthWindow,eventsByDay} from '../lib/calendar-bridge/dots.js'
+import {eventTimes} from '../lib/calendar-bridge/event-times.js'
+const v2='day-panel-v2'
+const askV2=(extra={},method='GET')=>ask({view:v2,...extra},method)
+assert.equal((await askV2({token:'invalid'})).code,401)
+assert.equal((await askV2({},'POST')).code,405)
+assert.equal((await askV2({bounds:'grid'})).code,400)
+assert.equal((await askV2({offset:13})).code,400)
+assert.equal((await askV2({day_zone:'unknown_zone'})).code,400)
+assert.equal((await ask({view:'day-panel-v3'})).code,400)
+const dec=await askV2()
+assert.equal(dec.code,200)
+assert.equal(dec.headers['X-Calendar-Panel'],v2)
+assert.equal(dec.headers['Cache-Control'],'private, no-store')
+assert.equal(dec.headers['CDN-Cache-Control'],'no-store')
+assert.equal(dec.body.k23.text,'TUE 22 DEC\n\n09:00 – 11:00\nExample appointment')
+assert.equal(dec.body.marks,'0'.repeat(23)+'2'+'0'.repeat(18))
+assert.equal(dec.body.k0.text,'WED 30 DEC\n\nNo events on this day')
+assert.equal(dec.body.k1.text,'THU 31 DEC\n\nNo events on this day')
+assert.equal((await askV2({},'HEAD')).ended,true)
+const unavailable=await askV2({token:'partial'})
+assert.equal(unavailable.code,502)
+assert.deepEqual(Object.keys(unavailable.body),['source'])
+assert.equal(unavailable.body.source,'unavailable')
+for(let offset=0;offset<=12;offset++){
+  const [one,two]=await Promise.all([ask({offset}),askV2({offset})])
+  assert.equal(two.code,200)
+  assert.equal(two.body.source,'ok')
+  assert.equal(Object.keys(two.body).length,33)
+  assert.match(two.body.marks,/^[0-9a-f]{42}$/)
+  const lead=new Date(Date.UTC(2026,11+offset,1)).getUTCDay()
+  const count=new Date(Date.UTC(2026,12+offset,0)).getUTCDate()
+  for(let i=lead;i<lead+count;i++){
+    const {heading,body}=one.body['s'+i]
+    assert.equal(two.body['k'+(i%31)].text,heading+'\n\n'+body)
+  }
+}
+const lengths=new Set()
+const testZone='Asia/Jerusalem'
+for(let y=2026;y<=2037;y++)for(let m=0;m<12;m++){
+  const w=monthWindow({now:new Date(Date.UTC(y,m,15,12)),zone:testZone})
+  const days=eventsByDay([],w)
+  lengths.add(days.length)
+  const first=new Date(Date.UTC(y,m,1)).getUTCDay()
+  const count=new Date(Date.UTC(y,m+1,0)).getUTCDate()
+  const marks=Array(42).fill('0')
+  for(let i=0;i<days.length;i++){
+    if(i<first||i>=first+count){
+      days[i].events=[{allDay:true,title:'PADDING',color:2}]
+      continue
+    }
+    const mask=(i%15)+1
+    marks[i]=mask.toString(16)
+    for(let c=0;c<4;c++){
+      if(mask & (1<<c)) days[i].events.push({allDay:true,title:'Event '+i,color:c})
+    }
+    days[i].events.push(days[i].events[0])
+  }
+  const data=dayPanel(days,read,w.month)
+  const keys=new Set()
+  for(let i=first;i<first+count;i++){
+    const key='k'+(i%31)
+    assert.ok(!keys.has(key));keys.add(key)
+    assert.equal(data[key].text.split(' ')[1],String(i-first+1))
+    assert.ok(data[key].text.includes('Event '+i))
+  }
+  for(let j=0;j<31;j++) if(!keys.has('k'+j)) assert.equal(data['k'+j].text,'Choose a day')
+  assert.equal(data.marks,marks.join(''))
+  assert.ok(!JSON.stringify(data).includes('PADDING'))
+  if(y===2028 && m===1)assert.ok(data['k'+((first+28)%31)].text.startsWith('TUE 29 FEB'))
+}
+assert.deepEqual([...lengths].sort(),[28,35,42])
+for(const [start,end,expected] of [
+  ['2027-03-14T06:30:00Z','2027-03-14T07:30:00Z','01:30 – 03:30'],
+  ['2027-11-07T04:30:00Z','2027-11-07T07:30:00Z','00:30 – 02:30']
+]){
+  const zone='America/New_York'
+  const w=monthWindow({now:new Date(start),zone})
+  const days=eventsByDay([{uid:'dst',color:3,start,end,title:'DST'}],w)
+  const panel=dayPanel(days,e=>eventTimes(e,zone),w.month)
+  const i=days.findIndex(day=>day.date===start.slice(0,10))
+  assert.ok(panel['k'+(i%31)].text.endsWith(expected+'\nDST'))
+  assert.equal(panel.marks[i],'8')
+}
+assert.ok(!/Example appointment|Hidden detail|token=|day_zone=/.test(log.join('\n')))
+console.log('PASS V2: 13 service offsets, 144 months, leap years, 4/5/6 rows, 15 masks, DST, partial and unauthorized responses')
