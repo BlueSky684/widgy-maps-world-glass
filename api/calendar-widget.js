@@ -34,6 +34,71 @@ function panelScope(params,window,now) {
   return scope;
 }
 
+function offlineYear() {
+  return Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF']));
+}
+
+// One rolling year covers two provider years. Share the existing, account-
+// scoped source cache with V3/V4. Never cache the encoded widget response.
+async function yearPanel(state,token,window,now,scope,params,trace) {
+  const zone=window.zone,account=createHash('sha256').update(token).digest('hex');
+  const groups=new Map(),months=[];
+  for(let offset=0;offset<=12;offset++) {
+    const frame=offset===0?window:monthWindow({offset,zone,now});
+    const year=frame.month.year;
+    if(!groups.has(year))groups.set(year,{range:yearProviderWindow({offset,zone,now}),items:[]});
+    const group=groups.get(year),item={frame,offset,range:group.range};
+    group.items.push(item);
+    months.push(item);
+  }
+  const read=async item=>{
+    try {
+      item.provider=await resilientEvents(account,state,item.frame,item.range,{requireFresh:true});
+      if(item.provider.rangeFallback)trace.rangeFallback=true;
+    } catch { /* Source failures leave the affected months OFF. */ }
+  };
+  await Promise.all([...groups.values()].map(async ({items})=>{
+    const [first,...rest]=items;
+    await read(first);
+    if(first.provider && !first.provider.rangeFallback) {
+      for(const item of rest)item.provider=first.provider;
+      return;
+    }
+    // An annual capacity rejection may be followed by a failure of that
+    // first month too. Reuse the source reader's backoff and capacity hints
+    // for later months, with bounded concurrency even on dense calendars.
+    const worker=async()=>{while(rest.length)await read(rest.shift());};
+    await Promise.all([worker(),worker()]);
+  }));
+  const payload=offlineYear();
+  // Count complete ASCII strings plus the JSON envelope, never cut a record.
+  let bytes=JSON.stringify(payload).length;
+  for(const {frame,range,provider,offset} of months) {
+    if(!provider || provider.missingSources || provider.staleSources || provider.availability!=='current')continue;
+    try {
+      const {entry}=provider;
+      if(!(entry.until>Date.now()))continue;
+      const events=await entry.pending,cache=entry.renderCache || entry;
+      const days=provider.rangeFallback?preparedDaysFor(monthViewEntry(cache,frame,12),events,frame):
+        yearPreparedDaysFor(cache,events,frame,range);
+      const value=dayPanel(days,e=>eventTimes(e,zone),frame.month,
+        {version:5,window:frame,scope,offset,sources:state.sources});
+      if(bytes+value.length-3>4000000)continue;
+      payload['m'+offset]=value;
+      bytes+=value.length-3;
+    } catch { /* Invalid grid, event, or encoding: do not return a partial month. */ }
+  }
+  // Check again after all provider I/O and formatting, including midnight.
+  const end=new Date();
+  try {
+    if(panelScope(params,window,end)!==scope)return offlineYear();
+  } catch {return offlineYear();}
+  for(const {provider,offset} of months) {
+    if(!(provider?.entry.until>end.getTime()))payload['m'+offset]='OFF';
+  }
+  return payload;
+}
+
 export function clientMaxAge(snapshot,providerUntil,instant=Date.now(),agendaUntil=Infinity){
   // Reuse identical sequential Home field requests on the device only.
   // Never keep a response beyond a provider refresh or an event transition.
@@ -79,7 +144,8 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    const preciseDays=view==='day-panel-v3' || view==='day-panel-v4';
+    const packedYear=view==='year-panel-v5';
+    const preciseDays=view==='day-panel-v3' || view==='day-panel-v4' || packedYear;
     const selectedDays=view==='day-panel-v1' || view==='day-panel-v2' || preciseDays;
     if(preciseDays && (['token','view','day_zone','offset','refresh'].some(name=>url.searchParams.getAll(name).length!==1)
       || !/^(?:[0-9]|1[0-2])$/.test(url.searchParams.get('offset'))))
@@ -88,7 +154,7 @@ export default async function handler(req,res) {
     const bounds=url.searchParams.get('bounds') || 'full';
     if(!['full','grid'].includes(bounds) || (view!=='dots' && bounds!=='full'))throw new BridgeError('invalid_bounds');
     const raw=url.searchParams.get('offset') || '0';
-    if (!/^-?\d{1,2}$/.test(raw) || (view==='today' && Number(raw)!==0)) throw new BridgeError('invalid_month');
+    if (!/^-?\d{1,2}$/.test(raw) || (view==='today' && Number(raw)!==0) || (packedYear && raw!=='0')) throw new BridgeError('invalid_month');
     // The phone's civil day can differ from the zone saved at connection time.
     // This opt-in changes day membership, not the established event-clock policy.
     // Reject unresolved widget variables instead of silently showing yesterday.
@@ -106,6 +172,18 @@ export default async function handler(req,res) {
       sources:{google:state.sources.filter(s=>s.provider==='google').length,
         icloud:state.sources.filter(s=>s.provider==='icloud').length,
         holidays:state.sources.filter(s=>s.provider==='apple-holidays').length}});
+    if(packedYear) {
+      stage='provider';
+      trace.providerWindow='rolling-year';
+      res.setHeader('Cache-Control','private, no-store');
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      res.setHeader('X-Calendar-Panel',view);
+      const panel=await yearPanel(state,token,window,now,scope,url.searchParams,trace);
+      const count=Object.values(panel).filter(v=>v!=='OFF').length;
+      res.setHeader('X-Calendar-Data-State',count===13?'current':count?'partial':'unavailable');
+      report('prepared',{status:200,availableMonths:count});
+      return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
+    }
     const isolated=view==='dots' || nativeMetadata || selectedDays;
     const fastAnnual=isolated || url.searchParams.get('reuse')==='year-v2';
     const annual=fastAnnual || url.searchParams.get('reuse')==='year-v1';
@@ -221,6 +299,8 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
+    if(trace.view==='year-panel-v5' && stage==='provider')
+      return req.method==='HEAD'?res.status(502).end():res.status(502).json(offlineYear());
     if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2' || trace.view==='day-panel-v3' || trace.view==='day-panel-v4') && (stage==='provider' || stage==='response')){
       res.setHeader('Cache-Control','private, no-store');
       return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});

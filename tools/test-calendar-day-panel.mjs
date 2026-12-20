@@ -441,6 +441,7 @@ for(let year=2000;year<2400&&monthPatterns.size<28;year++)for(let m=0;m<12;m++){
     both.push(res.body)
   }
   verifyV4(...both,lead,length)
+  verifyMonth5(precise(w,fixtureEvents,{version:5,scope:both[1].scope}),both[1],0)
   for(let i=0;i<length;i++){
     const entry=both[1]['g'+fieldTable[w.weeks][i+lead]]
     assert.equal(both[1].marks[i+lead],'1')
@@ -457,3 +458,118 @@ assert.deepEqual(await guardedRead('2027-03-14T08:00Z','America/New_York','20270
 assert.deepEqual(await guardedRead('2026-12-31T21:59:59Z',testZone,'202612312359',useV4,2000),[502,1,'unavailable'])
 assert.ok(!/Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219/.test(log.join('\n')))
 console.log('PASS V4: 28 authenticated Gregorian layouts, 13 offsets, 35 fields, exact V3 events, empty padding, invalid grids, stale responses and access controls')
+
+// V5 packs one string per month. Verify the entire contract directly
+// against V4, including the empty cells and the non-compacted mark array.
+const v5='year-panel-v5'
+function verifyMonth5(encoded,original,offset) {
+  assert.match(encoded,/^[A-Za-z0-9!~_.*%():|-]+$/)
+  const tokens=encoded.split('|')
+  assert.equal(tokens.length,42)
+  assert.deepEqual(tokens.slice(0,6),['V5',original.scope,String(offset),original.month.replace('-',''),String(original.weeks),original.marks])
+  assert.equal(tokens[41],'Z')
+  for(let i=0;i<35;i++){
+    const {date,text}=original['g'+i],value=tokens[6+i]
+    if(!date) {
+      assert.equal(value,'-')
+      continue
+    }
+    assert.equal(value.slice(0,3),date.slice(8)+':')
+    const body=text.split('\n\n').slice(1).join('\n\n')
+    const expected=body==='No events on this day'?'':body.toWellFormed()
+    assert.equal(decodeURIComponent(value.slice(3)),expected)
+    assert.equal(value.slice(3),encodeURIComponent(expected).replace(/'/g,'%27'))
+  }
+}
+function verifyYear5(body){
+  assert.deepEqual(Object.keys(body),Array.from({length:13},(_,i)=>'m'+i))
+  assert.ok(Object.values(body).every(x=>x==='OFF'||x.startsWith('V5|')))
+}
+const askV5=(extra={},method='GET')=>ask({view:v5,refresh:'202612192117',...extra},method)
+const beforeV5=calls
+for(const extra of [{offset:1},{offset:12},{offset:'00'},{offset:-1},{bounds:'grid'},{day_zone:'bad'},{refresh:'202612200001'}])
+  assert.equal((await askV5(extra)).code,400)
+assert.equal((await askV5({token:'invalid'})).code,401)
+assert.equal((await askV5({},'POST')).code,405)
+assert.equal(calls,beforeV5)
+const packed=await askV5()
+assert.equal(packed.code,200)
+verifyYear5(packed.body)
+assert.equal(packed.headers['X-Calendar-Panel'],v5)
+assert.equal(packed.headers['Cache-Control'],'private, no-store')
+assert.equal(packed.headers['CDN-Cache-Control'],'no-store')
+assert.equal(packed.headers['X-Calendar-Data-State'],'current')
+assert.equal((await askV5({},'HEAD')).ended,true)
+for(let i=0;i<=12;i++)verifyMonth5(packed.body['m'+i],(await askV4({offset:i})).body,i)
+assert.equal(calls,beforeV5)
+const noSources=await askV5({token:'partial'})
+verifyYear5(noSources.body)
+assert.ok(Object.values(noSources.body).every(v=>v==='OFF'))
+assert.equal(noSources.headers['X-Calendar-Data-State'],'unavailable')
+const invalidText=String.fromCharCode(34,39,36,96,92,124,58,0xd800)+'😀'+String.fromCharCode(0xdc00)
+const unsafeEvents=[...fullEvents,sample('escape','2026-12-03','2026-12-04',invalidText,0,invalidText)]
+const unsafe=precise(dw,unsafeEvents,{version:5})
+verifyMonth5(unsafe,precise(dw,unsafeEvents,{version:4}),0)
+for(const token of ['%22','%27','%24','%60','%5C','%7C','%3A','%EF%BF%BD','%F0%9F%98%80'])assert.ok(unsafe.includes(token))
+for(const key of ['token','view','day_zone','offset','refresh']){
+  const duplicate=await guardedRead('2026-12-19T19:17Z',testZone,'202612192117',p=>{p.set('view',v5);p.append(key,p.get(key))})
+  assert.deepEqual(duplicate,[400,0,undefined])
+}
+console.log('PASS V5: 28 layouts, 13 month signatures, V4 parity, full text, safe Unicode, source and access checks')
+
+// Cold fetch, sequential reuse, concurrent reuse, provider capacity fallback,
+// stale snapshots, and requests crossing a local date or year boundary.
+function yearRoute(read,instant=fakeTime) {
+  let clock=instant,loads=0
+  const advance=ms=>{clock+=ms}
+  const route=calendarHandler({
+    now:()=>clock,background:()=>{},remote:()=>({get:async()=>null,set:async()=>{}}),renderDots,
+    unseal:async(token,audience)=>{
+      assert.equal(token,'fixture')
+      assert.equal(audience,'calendar-widget')
+      return {zone:testZone,sources:[sampleSources[0]]}
+    },
+    readEvents:async(state,range)=>{loads++;return read(range,advance)},info:s=>log.push(s)
+  })
+  const request=async(refresh='202612192117')=>{
+    const params=new URLSearchParams({view:v5,token:'fixture',day_zone:testZone,offset:'0',refresh})
+    const res={setHeader(){},status(code){this.code=code;return this},json(body){this.body=body}}
+    await route({method:'GET',url:'/api/calendar-widget?'+params},res)
+    assert.equal(res.code,200)
+    verifyYear5(res.body)
+    return res.body
+  }
+  return {advance,request,loads:()=>loads}
+}
+const annualStart=performance.now()
+let block=false
+const standard=yearRoute(range=>{
+  assert.ok(range.weeks>50)
+  if(block)throw new BridgeError('unavailable',502)
+  return []
+})
+const [initial,twin]=await Promise.all([standard.request(),standard.request()])
+assert.deepEqual(initial,twin)
+assert.ok(Object.values(initial).every(v=>v!=='OFF'))
+assert.deepEqual(await standard.request(),twin)
+assert.equal(standard.loads(),2)
+const elapsed=performance.now()-annualStart
+block=true
+standard.advance(61000)
+const staleBody=await standard.request()
+assert.ok(Object.values(staleBody).every(v=>v==='OFF'))
+const dense=yearRoute(range=>{
+  if(range.weeks>50)throw new BridgeError('event_limit',502)
+  if(range.month.toFormat('yyyy-MM')==='2027-01')throw new BridgeError('provider_response_too_large',502)
+  return [sample('safe',range.month.toISODate(),range.month.plus({days:1}).toISODate())]
+})
+const denseBody=await dense.request()
+assert.equal(dense.loads(),15)
+assert.equal(denseBody.m1,'OFF')
+for(let i=0;i<13;i++)if(i!==1)assert.ok(denseBody['m'+i].includes('01:ALL%20DAY%0Asafe'))
+const crossing=yearRoute((range,advance)=>{advance(2000);return []},Date.parse('2026-12-31T21:59:59Z'))
+assert.ok(Object.values(await crossing.request('202612312359')).every(v=>v==='OFF'))
+const delayed=yearRoute((range,advance)=>{advance(65000);return []})
+assert.ok(Object.values(await delayed.request()).every(v=>v==='OFF'))
+assert.ok(!/Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219|fixture/.test(log.join('\n')))
+console.log('PASS V5: two source reads, cold+concurrent+warm in '+Math.round(elapsed)+'ms locally, fallback isolation, stale data, rollover, private logs')
