@@ -25,7 +25,7 @@ const read=async(s,r)=>{
  if(modes[id]==='empty')return [];
  return [{uid:id,source:id,color:source.color,start:'2026-11-12T09:00:00+02:00',end:'2026-11-12T10:00:00+02:00',title:'Fixture '+id}];
 };
-const create=()=>createResilientEvents({read,now:()=>time,background:p=>tasks.push(p),remote:()=>({
+const create=()=>createResilientEvents({freshMs:60000,read,now:()=>time,background:p=>tasks.push(p),remote:()=>({
  get:async k=>structuredClone(shared.get(k)),
  set:async(k,v,{ttl})=>{assert(ttl>0&&ttl<=86400);shared.set(k,structuredClone(v));}
 })});

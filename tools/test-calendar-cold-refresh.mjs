@@ -8,7 +8,7 @@ const old=[{uid:'old'}],fresh=[{uid:'new'}];
 function setup({prepare,fetcher}={}) {
   const record={version:2,startedAt:100000,until:160000,retainUntil:1000000,
     events:old,revision:createHash('sha256').update(JSON.stringify(old)).digest('hex')};
-  const tasks=[],read=createAnnualProviderCache({now:()=>200000,background:p=>tasks.push(p),ioMs:100,
+  const tasks=[],read=createAnnualProviderCache({now:()=>200000,background:p=>tasks.push(p),ioMs:100,freshMs:60000,
     remote:()=>({get:async()=>structuredClone(record),set:async()=>{}})});
   return {read:(requireFresh=true)=>read('account',fetcher,{requireFresh,prepareSnapshot:prepare}),tasks};
 }

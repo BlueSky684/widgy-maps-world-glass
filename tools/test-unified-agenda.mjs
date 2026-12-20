@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DateTime} from 'luxon';
-import {monthWindow,eventsByDay,googleEvents,icalEvents} from '../lib/calendar-bridge/dots.js';
+import {monthWindow,eventsByDay,googleEvents} from '../lib/calendar-bridge/dots.js';
+import {icalEvents} from '../lib/calendar-bridge/ical-events.js';
 import {unifiedAgenda,unavailableAgenda} from '../lib/calendar-bridge/unified-agenda.js';
 import {createWidgetContext} from '../lib/widget-context.js';
 export const flight={title:'Flight from AUH to TLV (XX 101)',location:'Abu Dhabi AUH',start:'2026-11-13T04:50:00Z',end:'2026-11-13T08:20:00Z',uid:'flight',allDay:false,color:2};

@@ -14,6 +14,7 @@ import {preparedDaysFor} from '../lib/calendar-bridge/prepared-days.js';
 import {homeAgenda,homeAgendaFields} from '../lib/calendar-bridge/home-agenda.js';
 import {calendarGrid} from '../lib/calendar-bridge/calendar-grid.js';
 import {createProviderCache} from '../lib/calendar-bridge/provider-cache.js';
+import {strongETag,etagMatches} from '../lib/cache-helpers.js';
 
 const rule={title:'Flight to Test City (XX 100)',start:'2026-11-08T06:30:00+02:00',end:'2026-11-08T09:15:00+02:00',
  departure:{zone:'Asia/Jerusalem',airport:'TLV'},arrival:{zone:'Asia/Dubai',airport:'AUH'}};
@@ -118,7 +119,7 @@ test('handler authenticates first, isolates day-zone caches, and preserves legac
  class Clock extends Date{constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}}
  const code=readFileSync(new URL('../api/calendar-widget.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export default async function handler','async function handler').replace('export function clientMaxAge','function clientMaxAge');
  const handler=vm.runInNewContext(code+'\nhandler',{Date:Clock,URL,performance,createHash,BridgeError,privateHeaders,monthWindow,
-  widgetSnapshot,widgyFields,preparedDaysFor,homeAgenda,homeAgendaFields,calendarGrid,sourceZone,flightProfiles,presentAgenda,agendaPresentationFields,
+  widgetSnapshot,widgyFields,preparedDaysFor,homeAgenda,homeAgendaFields,calendarGrid,sourceZone,flightProfiles,presentAgenda,agendaPresentationFields,DateTime,strongETag,etagMatches,
   console:{info(){}},origin:()=> 'https://example.invalid',cachedEvents:createProviderCache({now:()=>time}),
   unseal:async token=>{if(token!=='test')throw new BridgeError('unauthorized',401);return {zone:'Asia/Jerusalem',sources:[{provider:'google',id:'fixture',color:0}]};},
   readEvents:async()=>{reads++;return [flight,stay];}});

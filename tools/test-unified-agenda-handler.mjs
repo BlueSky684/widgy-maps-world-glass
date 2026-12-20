@@ -14,6 +14,8 @@ import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
 import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
 import {sourceZone,sourceTimeFields} from '../lib/calendar-bridge/source-timezones.js';
 import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/calendar-bridge/agenda-presentation.js';
+import {DateTime} from 'luxon';
+import {strongETag,etagMatches} from '../lib/cache-helpers.js';
 const code=readFileSync(new URL('../api/calendar-widget.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'')
  .replace('export default async function handler','async function handler').replace('export function clientMaxAge','function clientMaxAge');
 let time=Date.parse('2026-11-12T06:00:00Z'),reads=0,renders=0,fail=false,rejectRender=false,indexBuilds=0;
@@ -22,14 +24,14 @@ const state={zone:'Asia/Jerusalem',sources:[{provider:'google',id:'PRIVATE_SOURC
 const events=Array.from({length:8},(_,i)=>({uid:String(i),source:'PRIVATE_SOURCE',title:'PRIVATE_TITLE '+i,location:'PRIVATE_LOCATION',
  color:i%4,start:'2026-11-12T08:00:00Z',end:'2026-11-12T09:00:00Z'}));
 class Clock extends Date {constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}}
-const resilientEvents=createResilientEvents({now:()=>time,background:p=>tasks.push(p),read:async s=>{
+const resilientEvents=createResilientEvents({freshMs:60000,now:()=>time,background:p=>tasks.push(p),read:async s=>{
  reads++;if(fail&&s.sources[0].provider==='icloud')throw new BridgeError('icloud_connection_failed',502);
  return s.sources[0].provider==='google'?events:[];
 },remote:()=>({get:async k=>remote.get(k),set:async(k,v)=>remote.set(k,v)})});
 const handler=vm.runInNewContext(code+'\nhandler',{Date:Clock,URL,performance,createHash,BridgeError,privateHeaders,
  console:{info:s=>logs.push(JSON.parse(s))},origin:()=> 'https://example.invalid',monthWindow,monthProviderWindow,monthViewEntry,
  yearProviderWindow,yearPreparedDaysFor:(entry,...args)=>{if(!entry.dayIndex)indexBuilds++;return yearPreparedDaysFor(entry,...args);},preparedDaysFor,resilientEvents,widgetSnapshot,widgyFields,sourceZone,sourceTimeFields,
- flightProfiles,presentAgenda,agendaPresentationFields,unifiedAgenda,
+ flightProfiles,presentAgenda,agendaPresentationFields,DateTime,strongETag,etagMatches,unifiedAgenda,
  unseal:async token=>{if(token==='bad')throw new BridgeError('unauthorized',401);return state;},
  renderDots:async(...args)=>{renders++;if(rejectRender){rejectRender=false;throw Error('synthetic render failure');}return renderDots(...args);}
 });

@@ -57,7 +57,7 @@ test('adapter preserves auth, strips identity/coordinates from child request, HE
  const p=fixture(),q=query(p);q.set('lat','1');q.set('location_key','PRIVATE_LOCATION');
  let url;const adapter=homeTimeImage(async(req,res)=>{url=req.url;res.json({encoded:encode(p)});});
  const get=response();await adapter({method:'GET',url:'/?'+q},get);
- assert.equal(get.code,200);assert(Buffer.isBuffer(get.body));assert.equal(get.headers['content-type'],'image/png');assert.match(get.headers['cache-control'],/no-store/);
+ assert.equal(get.code,200);assert(Buffer.isBuffer(get.body));assert.equal(get.headers['content-type'],'image/png');assert.match(get.headers['cache-control'],/private, max-age=30/);assert.match(get.headers['vercel-cdn-cache-control'],/no-store/);assert(get.headers.etag);
  const child=new URL(url,'https://example.test');assert.equal(child.searchParams.get('token'),'PRIVATE_TOKEN');
  for(const key of ['context','render','row','n1_title','native_date','lat','location_key'])assert(!child.searchParams.has(key));
  const head=response();await adapter({method:'HEAD',url:'/?'+q},head);assert.equal(head.body,undefined);assert.equal(head.headers['content-length'],get.headers['content-length']);

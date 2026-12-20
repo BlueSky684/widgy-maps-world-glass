@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {BridgeError} from '../lib/calendar-bridge/security.js';
-import {icalEvents,renderDots} from '../lib/calendar-bridge/dots.js';
+import {renderDots} from '../lib/calendar-bridge/dots.js';
+import {icalEvents} from '../lib/calendar-bridge/ical-events.js';
 import {calendarHandler,referenceMonthPng} from './fixtures/calendar-handler.mjs';
 const ics=['BEGIN:VCALENDAR','VERSION:2.0','BEGIN:VEVENT','UID:monthly','SUMMARY:Monthly fixture','DTSTART:20241005T100000Z','DTEND:20241005T110000Z','RRULE:FREQ=MONTHLY;COUNT=60','END:VEVENT','END:VCALENDAR'].join('\r\n');
 let time=Date.parse('2026-11-05T08:00:00Z'),calls=0,cacheReads=0,renders=0,revision=0;

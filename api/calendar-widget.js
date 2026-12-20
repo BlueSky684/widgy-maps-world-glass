@@ -17,6 +17,8 @@ import {cachedAnnualEvents} from '../lib/calendar-bridge/annual-provider-cache.j
 import {calendarGrid} from '../lib/calendar-bridge/calendar-grid.js';
 import {sourceZone,withSourceTimeMetadata,sourceTimeFields} from '../lib/calendar-bridge/source-timezones.js';
 import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/calendar-bridge/agenda-presentation.js';
+import {DateTime} from 'luxon';
+import {strongETag,etagMatches} from '../lib/cache-helpers.js';
 
 // Widgy can reuse a render for several hours. Its date must be today's
 // date in the requested zone, and the minute must exist (including DST).
@@ -38,6 +40,43 @@ function offlineYear() {
   return Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF']));
 }
 
+// day-v1 rate limit, per token hash, in-process only. Distributed limiting
+// needs Redis (Runtime Cache has no atomic counter); this bounds a single
+// instance and is documented as such. No token or titles are stored/logged.
+const dayRate=new Map();
+function dayRateCheck(scope,date,nowMs) {
+  let slot=dayRate.get(scope);
+  if(!slot || nowMs-slot.windowStart>=60000) {
+    slot={windowStart:nowMs,count:0,dates:new Set(),day:new Date(nowMs).toISOString().slice(0,10)};
+    dayRate.set(scope,slot);
+    while(dayRate.size>256)dayRate.delete(dayRate.keys().next().value);
+  }
+  if(slot.day!==new Date(nowMs).toISOString().slice(0,10)){slot.day=new Date(nowMs).toISOString().slice(0,10);slot.dates.clear();}
+  slot.count++;slot.dates.add(date);
+  return slot.count<=30 && slot.dates.size<=60;
+}
+function dayBody(date,zone,state,events,window) {
+  const days=preparedDaysFor({pending:Promise.resolve(events)},events,window);
+  const day=days.find(d=>d.date===date);
+  const rows=(day?.events||[]).map(event=>{
+    const time=event.allDay?null:eventTimes(event,zone);
+    return {event,time};
+  }).sort((a,b)=>Number(!!a.time)-Number(!!b.time)||(a.time?.startMs??0)-(b.time?.startMs??0));
+  const clean=v=>String(v||'').replace(/[\u0000-\u001f\u007f]/g,' ').trim();
+  const shown=rows.slice(0,5).map(({event,time})=>({
+    time:time?time.start.toFormat('HH:mm')+' – '+time.end.toFormat('HH:mm'):'ALL DAY',
+    title:Array.from(clean(event.title)||'Untitled event').slice(0,45).join(''),
+    color:event.color,allDay:Boolean(event.allDay)
+  }));
+  const heading=DateTime.fromISO(date,{zone}).toFormat('ccc dd LLL yyyy',{locale:'en'}).toUpperCase();
+  const text=state==='unavailable'?heading+'\n\nCalendar unavailable':
+    heading+'\n\n'+(shown.length?shown.map(r=>r.time+'\n'+r.title).join('\n\n'):'No events on this day')+
+    (rows.length>shown.length?'\n+'+(rows.length-shown.length)+' more':'');
+  return {version:1,date,zone,state,empty:state!=='unavailable'&&rows.length===0,
+    total:state==='unavailable'?-1:rows.length,more:Math.max(0,rows.length-shown.length),
+    rows:state==='unavailable'?[]:shown,text};
+}
+
 // One rolling year covers two provider years. Share the existing, account-
 // scoped source cache with V3/V4. Never cache the encoded widget response.
 async function yearPanel(state,token,window,now,scope,params,trace) {
@@ -53,7 +92,7 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
   }
   const read=async item=>{
     try {
-      item.provider=await resilientEvents(account,state,item.frame,item.range,{requireFresh:true});
+      item.provider=await resilientEvents(account,state,item.frame,item.range,{requireFresh:true,budgetMs:10000});
       if(item.provider.rangeFallback)trace.rangeFallback=true;
     } catch { /* Source failures leave the affected months OFF. */ }
   };
@@ -70,14 +109,15 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
     const worker=async()=>{while(rest.length)await read(rest.shift());};
     await Promise.all([worker(),worker()]);
   }));
+  trace.yearStale=months.some(m=>m.provider?.state==='STALE-TIMEOUT');
   const payload=offlineYear();
   // Count complete ASCII strings plus the JSON envelope, never cut a record.
   let bytes=JSON.stringify(payload).length;
   for(const {frame,range,provider,offset} of months) {
-    if(!provider || provider.missingSources || provider.staleSources || provider.availability!=='current')continue;
+    if(!provider || provider.missingSources || !(provider.availability==='current' || provider.state==='STALE-TIMEOUT'))continue;
     try {
       const {entry}=provider;
-      if(!(entry.until>Date.now()))continue;
+      if(provider.availability==='current' && !(entry.until>Date.now()))continue;
       const events=await entry.pending,cache=entry.renderCache || entry;
       const days=provider.rangeFallback?preparedDaysFor(monthViewEntry(cache,frame,12),events,frame):
         yearPreparedDaysFor(cache,events,frame,range);
@@ -94,7 +134,7 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
     if(panelScope(params,window,end)!==scope)return offlineYear();
   } catch {return offlineYear();}
   for(const {provider,offset} of months) {
-    if(!(provider?.entry.until>end.getTime()))payload['m'+offset]='OFF';
+    if(provider?.availability==='current' && !(provider.entry.until>end.getTime()))payload['m'+offset]='OFF';
   }
   return payload;
 }
@@ -150,7 +190,7 @@ export default async function handler(req,res) {
     if(preciseDays && (['token','view','day_zone','offset','refresh'].some(name=>url.searchParams.getAll(name).length!==1)
       || !/^(?:[0-9]|1[0-2])$/.test(url.searchParams.get('offset'))))
       throw new BridgeError('invalid_panel');
-    if (!selectedDays && !['today','dots'].includes(view)) throw new BridgeError('invalid_view');
+    if (!selectedDays && !['today','dots','day-v1'].includes(view)) throw new BridgeError('invalid_view');
     const bounds=url.searchParams.get('bounds') || 'full';
     if(!['full','grid'].includes(bounds) || (view!=='dots' && bounds!=='full'))throw new BridgeError('invalid_bounds');
     const raw=url.searchParams.get('offset') || '0';
@@ -172,6 +212,64 @@ export default async function handler(req,res) {
       sources:{google:state.sources.filter(s=>s.provider==='google').length,
         icloud:state.sources.filter(s=>s.provider==='icloud').length,
         holidays:state.sources.filter(s=>s.provider==='apple-holidays').length}});
+    if(view==='day-v1') {
+      stage='provider';
+      const allowed=new Set(['token','view','date','day_zone']);
+      for(const key of url.searchParams.keys())
+        if(!allowed.has(key) || url.searchParams.getAll(key).length!==1)
+          throw new BridgeError('invalid_day');
+      const date=url.searchParams.get('date')||'';
+      const day=DateTime.fromISO(date,{zone:dayZone});
+      const currentMonth=DateTime.fromJSDate(now,{zone:dayZone}).startOf('month');
+      const offset=day.isValid?(day.year-currentMonth.year)*12+day.month-currentMonth.month:-1;
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(date) || !day.isValid || day.toISODate()!==date ||
+        offset<0 || offset>12)throw new BridgeError('invalid_day');
+      const scopeHash=createHash('sha256').update(token).digest('hex');
+      if(!dayRateCheck(scopeHash,date,Date.now())) {
+        res.setHeader('Retry-After','60');
+        report('failed',{status:429,stage});
+        return res.status(429).json({error:'rate_limited'});
+      }
+      const dayWindow={month:day.startOf('month'),start:day.startOf('day'),
+        end:day.startOf('day').plus({days:1}),weeks:1,zone:dayZone};
+      let body=null;
+      // 1) Cut from the existing annual snapshot without forcing a refresh.
+      try {
+        const frame=monthWindow({offset,zone:dayZone,now});
+        const range=yearProviderWindow({offset,zone:dayZone,now});
+        const peek=await resilientEvents(scopeHash,state,frame,range,{peekOnly:true});
+        if(!peek.missingSources) {
+          const stale=peek.staleSources>0 || peek.availability!=='current';
+          body=dayBody(date,dayZone,stale?'stale':'current',peek.entry.events,dayWindow);
+          trace.daySource='annual-cache';
+        }
+      } catch { /* cache miss: fall through to a day-range read */ }
+      // 2) Miss: read only this day's range from each source.
+      if(!body) {
+        try {
+          const provider=await resilientEvents(scopeHash,state,dayWindow,dayWindow,
+            {requireFresh:true,budgetMs:10000});
+          trace.daySource='day-range';
+          body=provider.missingSources
+            ? dayBody(date,dayZone,'unavailable',[],dayWindow)
+            : dayBody(date,dayZone,provider.availability==='current'?'current':'stale',
+                provider.entry.events,dayWindow);
+        } catch {
+          body=dayBody(date,dayZone,'unavailable',[],dayWindow);
+        }
+      }
+      const payload=JSON.stringify(body),etag=strongETag(payload);
+      const todayIso=DateTime.fromJSDate(now,{zone:dayZone}).toISODate();
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      res.setHeader('ETag',etag);
+      res.setHeader('Cache-Control',body.state==='unavailable'
+        ?'private, no-store'
+        :`private, max-age=${date===todayIso?30:60}, must-revalidate`);
+      res.setHeader('X-Calendar-Data-State',body.state);
+      report('prepared',{status:200,dayState:body.state,bodyBytes:payload.length});
+      if(etagMatches(req.headers?.['if-none-match'],etag))return res.status(304).end();
+      return req.method==='HEAD'?res.status(200).end():res.status(200).send(payload);
+    }
     if(packedYear) {
       stage='provider';
       trace.providerWindow='rolling-year';
@@ -180,7 +278,7 @@ export default async function handler(req,res) {
       res.setHeader('X-Calendar-Panel',view);
       const panel=await yearPanel(state,token,window,now,scope,url.searchParams,trace);
       const count=Object.values(panel).filter(v=>v!=='OFF').length;
-      res.setHeader('X-Calendar-Data-State',count===13?'current':count?'partial':'unavailable');
+      res.setHeader('X-Calendar-Data-State',count===13?(trace.yearStale?'stale':'current'):count?'partial':'unavailable');
       report('prepared',{status:200,availableMonths:count});
       return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
     }
@@ -206,11 +304,11 @@ export default async function handler(req,res) {
     };
     let provider;
     try {
-      provider=isolated?await resilientEvents(createHash('sha256').update(token).digest('hex'),state,window,providerWindow,{requireFresh:nativeMetadata || selectedDays}):annual?await readYearRange(key,
+      provider=isolated?await resilientEvents(createHash('sha256').update(token).digest('hex'),state,window,providerWindow,{requireFresh:nativeMetadata || selectedDays,budgetMs:10000}):annual?await readYearRange(key,
         ()=>fastAnnual?cachedAnnualEvents(key,()=>fetchProviderWindow(providerWindow),{
-          requireFresh:view==='today',
+          requireFresh:view==='today',budgetMs:10000,
           prepareSnapshot:candidate=>yearPreparedDaysFor(candidate,candidate.events,window,providerWindow),
-          canServeStale:error=>!['event_limit','provider_response_too_large','recurrence_limit'].includes(error?.code)
+          canServeStale:error=>error?.code==='calendar_budget_timeout' || !['event_limit','provider_response_too_large','recurrence_limit'].includes(error?.code)
         }):cachedEvents(key,()=>fetchProviderWindow(providerWindow)),
         ()=>cachedEvents(monthKey,()=>fetchProviderWindow(window))):
         await cachedEvents(key,()=>fetchProviderWindow(providerWindow));
@@ -286,6 +384,7 @@ export default async function handler(req,res) {
       pending.catch(()=>{if(viewEntry[pngKey]===pending)delete viewEntry[pngKey];});
     }
     const png=await viewEntry[pngKey];
+    const etag=strongETag(png);res.setHeader('ETag',etag);
     // Reuse month dots on the device within the same provider freshness window.
     // privateHeaders continues to forbid shared/CDN caching of private calendars.
     const remaining=Math.max(0,Math.floor((entry.until-Date.now())/1000));
@@ -296,6 +395,7 @@ export default async function handler(req,res) {
     res.setHeader('X-Calendar-Generated-For',window.month.toFormat('yyyy-MM'));
     report('prepared',{status:200,responseMs:Math.round((performance.now()-responseStarted)*10)/10,
       pngBytes:png.length,bodyBytes:method==='HEAD'?0:png.length});
+    if(etagMatches(req.headers?.['if-none-match'],etag))return res.status(304).end();
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});

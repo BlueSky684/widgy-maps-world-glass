@@ -7,7 +7,7 @@ const rows=[{uid:'A',title:'Original',start:'2026-11-05',end:'2026-11-06',color:
 const remoteData=new Map(),tasks=[];
 const remote=()=>({get:async k=>{gets++;return structuredClone(remoteData.get(k));},
   set:async(k,v,{ttl})=>{sets++;assert(ttl>0 && ttl<=900);remoteData.set(k,structuredClone(v));}});
-const create=opts=>createAnnualProviderCache({remote,now:()=>time,background:p=>tasks.push(p),ioMs:5,...opts});
+const create=opts=>createAnnualProviderCache({remote,now:()=>time,background:p=>tasks.push(p),ioMs:5,freshMs:60000,...opts});
 const fetcher=async()=>{calls++;return structuredClone(rows);};
 const read=create();
 let result=await read('A',fetcher);assert.equal(result.state,'MISS');assert.equal(calls,1);
