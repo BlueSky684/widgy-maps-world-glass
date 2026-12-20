@@ -344,3 +344,116 @@ assert.deepEqual(await guardedRead('2027-03-14T08:00Z','America/New_York','20270
 assert.deepEqual(await guardedRead('2027-11-07T06:30Z','America/New_York','202711070130'),[200,1,'ok'])
 assert.deepEqual(await guardedRead('2026-12-31T21:59:59Z',testZone,'202612312359',undefined,2000),[502,1,'unavailable'])
 console.log('PASS V3: missing and duplicate parameters, DST gap/fold, in-flight year rollover')
+
+// V4 shares the V3 response contract except for the lookup table. These
+// independently specified rows are the button IDs from the device layout.
+// Nulls have no button. A button facing a gray cell has no event text.
+const v4='day-panel-v4'
+const askV4=(extra={},method='GET')=>ask({view:v4,refresh:'202612192117',...extra},method)
+const rowAt=n=>Array.from({length:7},(_,k)=>7*n+k)
+const fieldTable={
+  4:[rowAt(0),rowAt(1),rowAt(3),rowAt(4)].flat(),
+  5:[rowAt(0),rowAt(1),rowAt(2),rowAt(3),rowAt(4)].flat(),
+  6:[[null,null,null,null,null,5,6],rowAt(1),rowAt(2),[0,1,2,3,4,30,31],rowAt(3),[28,29,null,null,null,null,null]].flat()
+}
+function verifyV4(legacy,panel,first,length) {
+  const weeks=Math.ceil((first+length)/7)
+  assert.equal(panel.weeks,weeks)
+  const metadata=['source','scope','month','zone','weeks','marks']
+  for(const key of metadata)assert.equal(panel[key],legacy[key])
+  assert.equal(Object.keys(panel).length,metadata.length+35)
+  const buttons=new Set(),valid=new Set(),dates=new Set()
+  for(let pos=0;pos<weeks*7;pos++) {
+    const key=fieldTable[weeks][pos]
+    const inside=pos>=first&&pos<first+length
+    if(key===null) {
+      assert.ok(!inside)
+      assert.equal(panel.marks[pos],'0')
+      continue
+    }
+    assert.ok(!buttons.has(key));buttons.add(key)
+    if(!inside){
+      assert.equal(panel.marks[pos],'0')
+      continue
+    }
+    valid.add(key)
+    const field=panel['g'+key]
+    assert.deepEqual(field,legacy['s'+pos])
+    assert.equal(field.date,panel.month+'-'+String(pos-first+1).padStart(2,'0'))
+    dates.add(field.date)
+  }
+  assert.equal(valid.size,length)
+  assert.equal(dates.size,length)
+  for(let k=0;k<35;k++)if(!valid.has(k))assert.deepEqual(panel['g'+k],{date:'',text:'Select a day'})
+}
+assert.equal((await askV4({token:'invalid'})).code,401)
+assert.equal((await askV4({},'POST')).code,405)
+assert.equal((await askV4({},'HEAD')).ended,true)
+for(const extra of [{offset:13},{offset:'00'},{day_zone:'Bad'},{refresh:'202612182117'}])
+  assert.equal((await askV4(extra)).code,400)
+const partialV4=await askV4({token:'partial'})
+assert.equal(partialV4.code,502)
+assert.equal(JSON.stringify(partialV4.body),'{"source":"unavailable"}')
+for(let offset=0;offset<=12;offset++){
+  const [legacy,current]=await Promise.all([askV3({offset}),askV4({offset})])
+  assert.equal(legacy.code,200)
+  assert.equal(current.code,200)
+  assert.equal(current.headers['X-Calendar-Panel'],v4)
+  assert.equal(current.headers['Cache-Control'],'private, no-store')
+  assert.equal(current.headers['CDN-Cache-Control'],'no-store')
+  const lead=new Date(Date.UTC(2026,11+offset,1)).getUTCDay()
+  const count=new Date(Date.UTC(2026,12+offset,0)).getUTCDate()
+  verifyV4(legacy.body,current.body,lead,count)
+}
+verifyV4(fullPanel,precise(dw,fullEvents,{version:4}),2,31)
+assert.throws(()=>precise(dw,[],{version:4},mixed),/grid/)
+assert.throws(()=>precise(dw,[],{version:4},misplaced),/date/)
+for(const options of [{scope:'20261232'},{scope:'20261122'},{offset:1},{window:{...dw,zone:'Asia/Tokyo'}}])
+  assert.throws(()=>precise(dw,[],{version:4,...options}),/window/)
+const monthPatterns=new Set()
+for(let year=2000;year<2400&&monthPatterns.size<28;year++)for(let m=0;m<12;m++){
+  const lead=new Date(Date.UTC(year,m,1)).getUTCDay(),length=new Date(Date.UTC(year,m+1,0)).getUTCDate()
+  const shape=lead+'-'+length
+  if(monthPatterns.has(shape))continue
+  monthPatterns.add(shape)
+  const when=Date.UTC(year,m,15,12)
+  const w=monthWindow({now:new Date(when),zone:testZone})
+  const fixtureEvents=Array.from({length},(_,n)=>{
+    const d=w.month.plus({days:n}).toISODate()
+    return sample(d,d,w.month.plus({days:n+1}).toISODate(),'Example appointment '+d,0)
+  })
+  const route=calendarHandler({
+    now:()=>when,background:()=>{},remote:()=>({get:async()=>null,set:async()=>{}}),renderDots,
+    unseal:async(key,audience)=>{
+      assert.equal(key,'fixture')
+      assert.equal(audience,'calendar-widget')
+      return {zone:testZone,sources:[sampleSources[0]]}
+    },
+    readEvents:async()=>fixtureEvents,info:value=>log.push(value)
+  })
+  const both=[]
+  for(const view of [v3,v4]){
+    const refresh=w.month.set({day:15}).toFormat('yyyyMMdd')+'1200'
+    const params=new URLSearchParams({view,token:'fixture',day_zone:testZone,offset:'0',refresh})
+    const res={setHeader(){},status(code){this.code=code;return this},json(body){this.body=body}}
+    await route({method:'GET',url:'/api/calendar-widget?'+params},res)
+    assert.equal(res.code,200)
+    both.push(res.body)
+  }
+  verifyV4(...both,lead,length)
+  for(let i=0;i<length;i++){
+    const entry=both[1]['g'+fieldTable[w.weeks][i+lead]]
+    assert.equal(both[1].marks[i+lead],'1')
+    assert.ok(entry.text.endsWith('ALL DAY\nExample appointment '+entry.date))
+  }
+}
+assert.equal(monthPatterns.size,28)
+for(const key of ['token','view','day_zone','offset','refresh']){
+  const duplicate=await guardedRead('2026-12-19T19:17Z',testZone,'202612192117',p=>{p.set('view',v4);p.append(key,p.get(key))})
+  assert.deepEqual(duplicate,[400,0,undefined])
+}
+const useV4=p=>p.set('view',v4)
+assert.deepEqual(await guardedRead('2027-03-14T08:00Z','America/New_York','202703140230',useV4),[400,0,undefined])
+assert.deepEqual(await guardedRead('2026-12-31T21:59:59Z',testZone,'202612312359',useV4,2000),[502,1,'unavailable'])
+assert.ok(!/Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219/.test(log.join('\n')))
+console.log('PASS V4: 28 authenticated Gregorian layouts, 13 offsets, 35 fields, exact V3 events, empty padding, invalid grids, stale responses and access controls')

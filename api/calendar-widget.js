@@ -79,7 +79,7 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    const preciseDays=view==='day-panel-v3';
+    const preciseDays=view==='day-panel-v3' || view==='day-panel-v4';
     const selectedDays=view==='day-panel-v1' || view==='day-panel-v2' || preciseDays;
     if(preciseDays && (['token','view','day_zone','offset','refresh'].some(name=>url.searchParams.getAll(name).length!==1)
       || !/^(?:[0-9]|1[0-2])$/.test(url.searchParams.get('offset'))))
@@ -173,7 +173,7 @@ export default async function handler(req,res) {
         provider.availability==='current' && entry.until>Date.now();
       const month=view==='day-panel-v2' || preciseDays ? window.month : null;
       const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone),month,
-        preciseDays?{version:3,window,scope,offset:Number(raw),sources:state.sources}:null) : {source:'unavailable'};
+        preciseDays?{version:view==='day-panel-v4'?4:3,window,scope,offset:Number(raw),sources:state.sources}:null) : {source:'unavailable'};
       if(preciseDays && (!fresh || entry.until<=Date.now() || panelScope(url.searchParams,window,new Date())!==scope))
         throw new BridgeError('unavailable',502);
       report('prepared',{status:200,responseMs:Math.round((performance.now()-responseStarted)*10)/10});
@@ -221,7 +221,7 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
-    if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2' || trace.view==='day-panel-v3') && (stage==='provider' || stage==='response')){
+    if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2' || trace.view==='day-panel-v3' || trace.view==='day-panel-v4') && (stage==='provider' || stage==='response')){
       res.setHeader('Cache-Control','private, no-store');
       return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});
     }
