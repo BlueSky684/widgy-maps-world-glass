@@ -199,3 +199,148 @@ for(const [start,end,expected] of [
 }
 assert.ok(!/Example appointment|Hidden detail|token=|day_zone=/.test(log.join('\n')))
 console.log('PASS V2: 13 service offsets, 144 months, leap years, 4/5/6 rows, 15 masks, DST, partial and unauthorized responses')
+
+// V3 uses the actual grid slots. No modulo mapping and no neighbor events.
+const v3='day-panel-v3'
+const askV3=(extra={},method='GET')=>ask({view:v3,refresh:'202612192117',...extra},method)
+const beforeValidation=calls
+assert.equal((await askV3({token:'invalid'})).code,401)
+assert.equal((await askV3({},'POST')).code,405)
+for (const extra of [
+  {bounds:'grid'},{offset:13},{offset:-1},{offset:'00'},{offset:''},{day_zone:''},{day_zone:'unknown_zone'},
+  {day_zone:'Asia/Tokyo'},{refresh:'202612182117'},{refresh:'202612202117'},{refresh:'202612192400'},
+  {refresh:'202612192160'},{refresh:'20261219'},{refresh:'20261219211a'},{refresh:'202602302117'}
+]) assert.equal((await askV3(extra)).code,400)
+assert.equal(calls,beforeValidation)
+const december=await askV3({refresh:'202612190001'})
+assert.equal(december.code,200)
+assert.equal(december.headers['X-Calendar-Panel'],v3)
+assert.equal(december.headers['Cache-Control'],'private, no-store')
+assert.equal(december.headers['CDN-Cache-Control'],'no-store')
+assert.equal(december.body.s23.date,'2026-12-22')
+assert.equal(december.body.s23.text,'TUE 22 DEC 2026\n\n09:00 – 11:00\nExample appointment\nHidden detail')
+assert.equal(december.body.marks,dec.body.marks)
+assert.equal((await askV3({},'HEAD')).ended,true)
+assert.ok(!/sample|mock|icloud/.test(JSON.stringify(december.body)))
+const partialV3=await askV3({token:'partial'})
+assert.equal(partialV3.code,502)
+assert.equal(JSON.stringify(partialV3.body),'{"source":"unavailable"}')
+const tokyo=await askV3({day_zone:'Asia/Tokyo',refresh:'202612200417'})
+assert.equal(tokyo.code,200)
+assert.equal(tokyo.body.scope,'20261220')
+assert.equal(tokyo.body.zone,'Asia/Tokyo')
+assert.match(tokyo.body.s23.text,/16:00 – 18:00/)
+for(let offset=0;offset<=12;offset++) {
+  const result=await askV3({offset})
+  assert.equal(result.code,200)
+  const panel=result.body
+  assert.equal(panel.source,'ok')
+  assert.equal(panel.scope,'20261219')
+  assert.equal(panel.zone,testZone)
+  const first=new Date(Date.UTC(2026,11+offset,1)),lead=first.getUTCDay()
+  const count=new Date(Date.UTC(2026,12+offset,0)).getUTCDate()
+  assert.equal(panel.month,first.toISOString().slice(0,7))
+  assert.equal(panel.weeks,Math.ceil((lead+count)/7))
+  assert.match(panel.marks,/^[0-9a-f]{42}$/)
+  assert.equal(Object.keys(panel).length,48)
+  for(let i=0;i<42;i++) {
+    const cell=panel['s'+i]
+    if(i<lead || i>=lead+count){
+      assert.deepEqual(cell,{date:'',text:'Choose a day'})
+      assert.equal(panel.marks[i],'0')
+    }else{
+      const date=new Date(Date.UTC(2026,11+offset,i-lead+1))
+      assert.equal(cell.date,date.toISOString().slice(0,10))
+      assert.equal(cell.text.split('\n')[0],date.toUTCString().slice(0,16).replace(', 0',' ').replace(',','').toUpperCase())
+    }
+  }
+}
+
+const sampleSources=Array.from({length:4},(_,color)=>({provider:'icloud',id:'sample-'+color,color}))
+const makeOptions=w=>({version:3,window:w,scope:w.month.toFormat('yyyyMMdd'),offset:0,sources:sampleSources})
+const precise=(w,events,options={},data=eventsByDay(events,w))=>
+  dayPanel(data,e=>eventTimes(e,w.zone),w.month,{...makeOptions(w),...options})
+const sample=(uid,start,end,title=uid,color=0,location='')=>({uid,start,end,title,location,
+  allDay:!start.includes('T'),color,source:sampleSources[color].id,provider:'icloud'})
+const dw=monthWindow({zone:testZone,now:new Date(fakeTime)})
+const longTitle='כותרת '.repeat(42)+'FINISH',longLocation='כתובת '.repeat(40)+'END'
+const fullEvents=[
+  sample('long','2026-12-22T07:00:00Z','2026-12-22T08:00:00Z',longTitle,1,longLocation),
+  sample('multi','2026-12-21','2026-12-23','MULTI',2),
+  sample('overnight','2026-12-21T21:30:00Z','2026-12-21T23:00:00Z','OVERNIGHT',3),
+  sample('flight','2026-12-22T20:00:00Z','2026-12-23T08:00:00Z','Flight from TLV to JFK (LY 1)'),
+  sample('unknown','2026-12-22T11:00:00Z','2026-12-22T13:00:00Z','Flight to Unknown City'),
+  sample('point','2026-12-22T16:00:00Z','2026-12-22T16:00:00Z','POINT\n${widgy.example}'),
+  sample('cutoff','2026-12-21T20:00:00Z','2026-12-21T22:00:00Z','CUTOFF'),
+  sample('edge','2026-11-30','2026-12-01','PADDING')
+]
+const fullPanel=precise(dw,fullEvents)
+assert.equal(fullPanel.marks[23],'f')
+assert.equal(fullPanel.marks[1],'0')
+assert.ok(!JSON.stringify(fullPanel).includes('PADDING'))
+assert.ok(!fullPanel.s24.text.includes('MULTI'))
+assert.ok(!fullPanel.s23.text.includes('CUTOFF'))
+assert.ok(fullPanel.s22.text.includes('CUTOFF'))
+for(const detail of [
+  longTitle,longLocation,'ALL DAY · 21 DEC 2026 – 22 DEC 2026\nMULTI',
+  '21 DEC 2026 23:30 – 22 DEC 2026 01:00\nOVERNIGHT',
+  'TLV · 22 DEC 2026 22:00 +02:00\n→ JFK · 23 DEC 2026 03:00 -05:00',
+  'Flight from TLV to JFK (LY 1)','13:00 – 15:00 · Asia/Jerusalem\nFlight to Unknown City',
+  '18:00\nPOINT ＄{widgy.example}'
+]) assert.ok(fullPanel.s23.text.includes(detail),detail)
+assert.ok(!/…|\+\d+ more/.test(fullPanel.s23.text))
+const mixed=eventsByDay(fullEvents,dw)
+mixed[22].date=mixed[23].date
+assert.throws(()=>precise(dw,[],{},mixed),/grid/)
+const misplaced=eventsByDay([],dw)
+misplaced[22].events=[fullEvents[0]]
+assert.throws(()=>precise(dw,[],{},misplaced),/date/)
+for(const bad of [{color:2},{source:'other'},{provider:'google'}])
+  assert.throws(()=>precise(dw,[{...fullEvents[0],...bad}]),/source/)
+for(const bad of [{scope:'20261232'},{scope:'20261122'},{offset:1},{window:{...dw,zone:'Asia/Tokyo'}}])
+  assert.throws(()=>precise(dw,[],bad),/window/)
+for (const [instant,expect] of [
+  ['2027-03-14T06:30:00Z','01:30 -05:00 – 03:30 -04:00'],
+  ['2027-11-07T05:30:00Z','01:30 -04:00 – 01:30 -05:00']
+]) {
+  const w=monthWindow({zone:'America/New_York',now:new Date(instant)})
+  const e=sample('DST',instant,new Date(Date.parse(instant)+3600000).toISOString())
+  const panel=precise(w,[e])
+  const selected=Object.values(panel).find(s=>s.date===instant.slice(0,10))
+  assert.ok(selected.text.includes(expect))
+}
+for(const [start,expected] of [['2026-02-10',4],['2028-02-12',5],['2026-08-20',6]]) {
+  const w=monthWindow({zone:testZone,now:new Date(start+'T12:00:00Z')})
+  const panel=precise(w,[])
+  assert.equal(panel.weeks,expected)
+  if(start.startsWith('2028'))assert.equal(panel.s30.date,'2028-02-29')
+}
+assert.ok(!/Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219/.test(log.join('\n')))
+console.log('PASS V3: full details, 13 months, 42 slots, stale date, source guards, flights, DST and privacy')
+
+// Validate the day before contacting providers and again after async work.
+async function guardedRead(instant,zone,refresh,edit=()=>{},delay=0) {
+  let time=Date.parse(instant),reads=0
+  const route=calendarHandler({
+    now:()=>time,background:()=>{},remote:()=>({get:async()=>null,set:async()=>{}}),renderDots,
+    unseal:async()=>({zone,sources:[sampleSources[0]]}),
+    readEvents:async()=>{reads++;time+=delay;return []}
+  })
+  const params=new URLSearchParams({view:v3,token:'fixture',day_zone:zone,offset:'0',refresh})
+  edit(params)
+  const res={setHeader(){},status(code){this.code=code;return this},json(body){this.body=body}}
+  await route({method:'GET',url:'/api/calendar-widget?'+params},res)
+  return [res.code,reads,res.body.source]
+}
+for(const key of ['token','view','day_zone','offset','refresh']){
+  const duplicate=await guardedRead('2026-12-19T19:17Z',testZone,'202612192117',p=>p.append(key,p.get(key)))
+  assert.deepEqual(duplicate,[400,0,undefined])
+}
+for(const key of ['day_zone','offset','refresh']){
+  const absent=await guardedRead('2026-12-19T19:17Z',testZone,'202612192117',p=>p.delete(key))
+  assert.deepEqual(absent,[400,0,undefined])
+}
+assert.deepEqual(await guardedRead('2027-03-14T08:00Z','America/New_York','202703140230'),[400,0,undefined])
+assert.deepEqual(await guardedRead('2027-11-07T06:30Z','America/New_York','202711070130'),[200,1,'ok'])
+assert.deepEqual(await guardedRead('2026-12-31T21:59:59Z',testZone,'202612312359',undefined,2000),[502,1,'unavailable'])
+console.log('PASS V3: missing and duplicate parameters, DST gap/fold, in-flight year rollover')

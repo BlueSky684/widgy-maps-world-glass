@@ -18,6 +18,22 @@ import {calendarGrid} from '../lib/calendar-bridge/calendar-grid.js';
 import {sourceZone,withSourceTimeMetadata,sourceTimeFields} from '../lib/calendar-bridge/source-timezones.js';
 import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/calendar-bridge/agenda-presentation.js';
 
+// Widgy can reuse a render for several hours. Its date must be today's
+// date in the requested zone, and the minute must exist (including DST).
+function panelScope(params,window,now) {
+  const stamp=params.get('refresh');
+  if(!/^\d{12}$/.test(stamp))throw new BridgeError('invalid_refresh');
+  const format=new Intl.DateTimeFormat('en-GB',{timeZone:window.zone,year:'numeric',month:'2-digit',day:'2-digit'});
+  const parts=Object.fromEntries(format.formatToParts(now).map(part=>[part.type,part.value]));
+  const scope=parts.year+parts.month+parts.day;
+  if(!stamp.startsWith(scope) || Number(stamp.slice(8,10))>23 || Number(stamp.slice(10))>59)
+    throw new BridgeError('invalid_refresh');
+  const local=window.month.set({year:Number(parts.year),month:Number(parts.month),day:Number(parts.day),
+    hour:Number(stamp.slice(8,10)),minute:Number(stamp.slice(10))});
+  if(!local.isValid || local.toFormat('yyyyMMddHHmm')!==stamp)throw new BridgeError('invalid_refresh');
+  return scope;
+}
+
 export function clientMaxAge(snapshot,providerUntil,instant=Date.now(),agendaUntil=Infinity){
   // Reuse identical sequential Home field requests on the device only.
   // Never keep a response beyond a provider refresh or an event transition.
@@ -63,7 +79,11 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    const selectedDays=view==='day-panel-v1' || view==='day-panel-v2';
+    const preciseDays=view==='day-panel-v3';
+    const selectedDays=view==='day-panel-v1' || view==='day-panel-v2' || preciseDays;
+    if(preciseDays && (['token','view','day_zone','offset','refresh'].some(name=>url.searchParams.getAll(name).length!==1)
+      || !/^(?:[0-9]|1[0-2])$/.test(url.searchParams.get('offset'))))
+      throw new BridgeError('invalid_panel');
     if (!selectedDays && !['today','dots'].includes(view)) throw new BridgeError('invalid_view');
     const bounds=url.searchParams.get('bounds') || 'full';
     if(!['full','grid'].includes(bounds) || (view!=='dots' && bounds!=='full'))throw new BridgeError('invalid_bounds');
@@ -80,6 +100,7 @@ export default async function handler(req,res) {
     const flights=(presentation || nativeMetadata) && view==='today'?flightProfiles(url.searchParams.get('flights')):[];
     const automatic=url.searchParams.get('flight_mode')==='auto-v1';
     const now=new Date(),window=monthWindow({offset:Number(raw),zone:dayZone,now});
+    const scope=preciseDays?panelScope(url.searchParams,window,now):null;
     Object.assign(trace,{view,bounds,offset:Number(raw),
       validationMs:Math.round((performance.now()-started)*10)/10,
       sources:{google:state.sources.filter(s=>s.provider==='google').length,
@@ -150,8 +171,11 @@ export default async function handler(req,res) {
       res.setHeader('X-Calendar-Panel',view);
       const fresh=!provider.missingSources && !provider.staleSources &&
         provider.availability==='current' && entry.until>Date.now();
-      const month=view==='day-panel-v2' ? window.month : null;
-      const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone),month) : {source:'unavailable'};
+      const month=view==='day-panel-v2' || preciseDays ? window.month : null;
+      const panel=fresh ? dayPanel(preparedDays,e=>eventTimes(e,dayZone),month,
+        preciseDays?{version:3,window,scope,offset:Number(raw),sources:state.sources}:null) : {source:'unavailable'};
+      if(preciseDays && (!fresh || entry.until<=Date.now() || panelScope(url.searchParams,window,new Date())!==scope))
+        throw new BridgeError('unavailable',502);
       report('prepared',{status:200,responseMs:Math.round((performance.now()-responseStarted)*10)/10});
       return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
     }
@@ -197,7 +221,7 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
-    if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2') && (stage==='provider' || stage==='response')){
+    if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2' || trace.view==='day-panel-v3') && (stage==='provider' || stage==='response')){
       res.setHeader('Cache-Control','private, no-store');
       return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});
     }
