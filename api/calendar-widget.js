@@ -36,8 +36,16 @@ function panelScope(params,window,now) {
   return scope;
 }
 
+// Packed transport for Widgy: `all` is m0..m12 joined by '§' so the widget
+// needs one JSON field instead of thirteen. Month values are ASCII-encoded
+// (dayPanel version 5 / 'OFF') and never contain '§', so no escaping is
+// needed and all.split('§') returns m0..m12 exactly.
+function withYearAll(payload) {
+  payload.all=Array.from({length:13},(_,i)=>payload['m'+i]).join('§');
+  return payload;
+}
 function offlineYear() {
-  return Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF']));
+  return withYearAll(Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF'])));
 }
 
 // day-v1 rate limit, per token hash, in-process only. Distributed limiting
@@ -110,7 +118,9 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
     await Promise.all([worker(),worker()]);
   }));
   trace.yearStale=months.some(m=>m.provider?.state==='STALE-TIMEOUT');
-  const payload=offlineYear();
+  // Start from the m0..m12 envelope only, so the byte budget below (and
+  // therefore which months are included) is unchanged; `all` is added last.
+  const payload=Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF']));
   // Count complete ASCII strings plus the JSON envelope, never cut a record.
   let bytes=JSON.stringify(payload).length;
   for(const {frame,range,provider,offset} of months) {
@@ -136,7 +146,7 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
   for(const {provider,offset} of months) {
     if(provider?.availability==='current' && !(provider.entry.until>end.getTime()))payload['m'+offset]='OFF';
   }
-  return payload;
+  return withYearAll(payload);
 }
 
 export function clientMaxAge(snapshot,providerUntil,instant=Date.now(),agendaUntil=Infinity){
@@ -277,7 +287,7 @@ export default async function handler(req,res) {
       res.setHeader('Content-Type','application/json; charset=utf-8');
       res.setHeader('X-Calendar-Panel',view);
       const panel=await yearPanel(state,token,window,now,scope,url.searchParams,trace);
-      const count=Object.values(panel).filter(v=>v!=='OFF').length;
+      const count=Array.from({length:13},(_,i)=>panel['m'+i]).filter(v=>v!=='OFF').length;
       res.setHeader('X-Calendar-Data-State',count===13?(trace.yearStale?'stale':'current'):count?'partial':'unavailable');
       report('prepared',{status:200,availableMonths:count});
       return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);

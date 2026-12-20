@@ -10,7 +10,7 @@ function loaders(overrides={}){return Object.fromEntries(keys.map(key=>[key,asyn
 const url='/api/calendar-widget?context=home-v1&token=PRIVATE_TOKEN&flights=W10&flight_mode=auto-v1&lat=1&lon=2&location_key=PRIVATE_KEY&day_zone=Asia%2FKolkata&refresh=20&url=https://evil.invalid&cookie=PRIVATE_COOKIE';
 async function call(options={},request={}){const res=response();await createWidgetContext({...loaders(),clock:()=>1000,log:x=>logs.push(x),...options})({method:'GET',url,...request},res);return res;}
 const good=await call();
-assert.deepEqual(good.body,{version:1,...fixtures});
+assert.deepEqual(good.body,{version:1,...fixtures,packed:'§§23%C2%B0C§§§§Clear§PRIVATE_CITY'});
 assert.equal(good.headers['cache-control'],'private, max-age=30, must-revalidate');
 assert.equal(good.headers['cdn-cache-control'],'no-store');
 assert.equal(good.headers['vercel-cdn-cache-control'],'no-store');

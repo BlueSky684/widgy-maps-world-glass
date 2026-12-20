@@ -57,6 +57,8 @@ assert.equal(pair.raw.date,pair.presented.date);assert.equal(pair.raw.total,8);
 const unifiedQuery='view=today&agenda=unified-v1&presentation=agenda-v2&flight_mode=auto-v1&day_zone=Asia%2FJerusalem';
 const unified=await request(unifiedQuery);assert.equal(unified.code,200);
 assert.equal(unified.body.agenda.fields.count,8);assert.equal(unified.body.agenda.fields.event_1_title,'PRIVATE_TITLE 0');
+assert.equal(unified.body.agenda.packed.split('§').length,98);
+assert.equal(decodeURIComponent(unified.body.agenda.packed.split('§')[3]),'8');
 time=Date.parse('2026-11-12T09:00:00Z');
 const ended=await request(unifiedQuery);assert.equal(ended.body.agenda.fields.state,'finished');assert.equal(ended.body.agenda.fields.home_visible,0);
 assert.equal(ended.body.agenda.fields.message,'No more events today');
@@ -69,6 +71,8 @@ assert.equal(response.body.calendar.agenda.fields.ready,1);assert.equal(response
 assert.equal(response.body.calendar.agenda.fields.event_1_title,'');assert.equal(response.body.weather.icon_status,'Clear');
 await outer({method:'GET',url:'/api/calendar-widget?context=home-v1&agenda=unified-v1&display=flat-v1&token=PRIVATE_TOKEN&day_zone=Asia%2FJerusalem&flight_mode=auto-v1'},response);
 assert.equal(response.body.agenda.display_code,3);assert.equal(response.body.agenda.message,'No more events today');
+assert.deepEqual(response.body.packed.split('§').map(decodeURIComponent),['','','','','','','Clear','Test']);
+assert.equal(response.body.agenda.packed.split('§').length,98);
 assert(!('calendar' in response.body));assert.equal(response.body.weather.icon_status,'Clear');
 fail=true;time+=120000;
 assert.equal((await request(unifiedQuery,'isolated-new-key')).code,502,'one missing provider cannot become a complete empty/finished agenda');
