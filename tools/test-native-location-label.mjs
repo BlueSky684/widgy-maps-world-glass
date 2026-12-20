@@ -22,6 +22,18 @@ test('native text projection matches the actual old script, including Unicode an
   }
 });
 
+test('a rounded cache-cell entry labels the exact 5-decimal point in its cell',()=>{
+  // Regression 2026-12-20: the cell entry (4 decimals) was compared only
+  // against the exact caller point (5 decimals) and always rejected, so the
+  // calendar location line stayed blank in Ashkelon.
+  const exact={latitude:31.66883,longitude:34.57428};
+  const cell={state:'SHARED',entry:{latitude:31.6688,longitude:34.5743,
+    city:'Ashkelon',countryName:'Israel',observedAt:time}};
+  assert.equal(locationLabel(cell,exact),'Ashkelon, Israel');
+  const wrongCell={state:'SHARED',entry:{...cell.entry,latitude:31.8044,longitude:34.6553,city:'Ashdod'}};
+  assert.throws(()=>locationLabel(wrongCell,exact),/location_unavailable/);
+});
+
 test('fresh responses keep the original private expiry, stale/expired ones stay no-store',async()=>{
   for(const [value,expected] of [[result(),'private, max-age=60, must-revalidate'],
     [result('SHARED',time-3599500),'private, no-store'],

@@ -58,6 +58,34 @@ test('city cell rounds to 4 decimals and negative cache saves quota',async()=>{
   assert.equal(calls,2);
 });
 
+test('city reply echoes the exact caller point, not the rounded cache cell',async()=>{
+  // Regression 2026-12-20: Scripting sends 5 decimals, the cell entry has 4,
+  // and every consumer exact-checks the echo — a resolved city was rejected
+  // and the map/calendar showed no name after moving Ashdod -> Ashkelon.
+  let calls=0;
+  const resolve=createSharedLocation({
+    cache:()=>({get:async()=>null,set:async()=>{}}),now:()=>1000000,
+    env:()=>({BIGDATACLOUD_API_KEY:'k',WIDGY_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
+    reserve:async()=>{},defer:()=>{},
+    fetcher:async url=>{calls++;const u=new URL(url);return {ok:true,json:async()=>({
+      latitude:Number(u.searchParams.get('latitude')),
+      longitude:Number(u.searchParams.get('longitude')),
+      city:'Ashqelon',countryName:'Israel'})};}});
+  const point={latitude:31.66883,longitude:34.57428};
+  const first=await resolve(point);
+  assert.equal(first.state,'LOOKUP');assert.equal(first.entry.city,'Ashkelon');
+  assert.equal(first.entry.latitude,point.latitude);
+  assert.equal(first.entry.longitude,point.longitude);
+  // A nearby point in the same cell is served from memory, echoes its own
+  // exact point, and does not burn another provider call.
+  const nearby={latitude:31.66881,longitude:34.57432};
+  const second=await resolve(nearby);
+  assert.equal(second.state,'MEMORY');assert.equal(second.entry.city,'Ashkelon');
+  assert.equal(second.entry.latitude,nearby.latitude);
+  assert.equal(second.entry.longitude,nearby.longitude);
+  assert.equal(calls,1);
+});
+
 test('annual cache peek never fetches and budget serves marked stale',async()=>{
   let time=100000,calls=0;const tasks=[];
   const read=createAnnualProviderCache({now:()=>time,background:p=>tasks.push(p),ioMs:5,

@@ -37,7 +37,11 @@ function sharedLocationText(latitude,longitude,endpoint) {
     }).then(function(result){
       if(done)return;
       var e=result && result.entry;
-      if(!e||e.latitude!==latitudeNumber||e.longitude!==longitudeNumber||typeof e.city!=='string'||!e.city||typeof e.countryName!=='string'||!e.countryName)throw Error('mismatch');
+      // The server caches by a rounded 4-decimal cell; accept either the exact
+      // echo of this point or that cell point, never a different place.
+      var cellLat=Math.round(latitudeNumber*10000)/10000,cellLon=Math.round(longitudeNumber*10000)/10000;
+      if(cellLat===0)cellLat=0;if(cellLon===0)cellLon=0;
+      if(!e||!((e.latitude===latitudeNumber&&e.longitude===longitudeNumber)||(e.latitude===cellLat&&e.longitude===cellLon))||typeof e.city!=='string'||!e.city||typeof e.countryName!=='string'||!e.countryName)throw Error('mismatch');
       var text=e.city+', '+e.countryName,receivedAt=Date.now();
       // The server may return a stale fallback on provider errors. Display it
       // as before, but do not keep it for another invocation. Also reject
