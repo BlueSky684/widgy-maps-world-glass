@@ -576,3 +576,200 @@ const delayed=yearRoute((range,advance)=>{advance(65000);return []})
 assert.ok(monthValues(await delayed.request()).every(v=>v==='OFF'))
 assert.ok(!/Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219|fixture/.test(log.join('\n')))
 console.log('PASS V5: two source reads, cold+concurrent+warm in '+Math.round(elapsed)+'ms locally, fallback isolation, stale data, rollover, private logs')
+
+
+// V6 packs twenty-five months: p12..p1 (offsets -12..-1), then m0..m12,
+// with `all` joining the same values chronologically. The m0..m12 values
+// must stay byte-identical to year-panel-v5.
+const v6='year-panel-v6'
+const offsets6=Array.from({length:25},(_,i)=>i-12)
+const key6=offset=>offset<0?'p'+(-offset):'m'+offset
+const values6=body=>offsets6.map(offset=>body[key6(offset)])
+function verifyYear6(body){
+  assert.deepEqual(Object.keys(body),[...offsets6.map(key6),'all'])
+  assert.ok(values6(body).every(x=>x==='OFF'||x.startsWith('V5|')))
+  assert.deepEqual(body.all.split('§'),values6(body))
+  values6(body).forEach((value,i)=>{
+    if(value==='OFF')return
+    const tokens=value.split('|'),offset=offsets6[i]
+    const month=new Date(Date.UTC(2026,11+offset,1))
+    assert.equal(tokens.length,42)
+    assert.equal(tokens[1],'20261219')
+    assert.equal(tokens[2],String(offset))
+    assert.equal(tokens[3],month.toISOString().slice(0,7).replace('-',''))
+    assert.equal(tokens[41],'Z')
+  })
+}
+const askV6=(extra={},method='GET')=>ask({view:v6,refresh:'202612192117',...extra},method)
+const beforeV6=calls
+for(const extra of [{offset:1},{offset:-1},{offset:12},{offset:-12},{offset:'00'},{bounds:'grid'},{day_zone:'bad'},{refresh:'202612200001'}])
+  assert.equal((await askV6(extra)).code,400)
+assert.equal((await askV6({token:'invalid'})).code,401)
+assert.equal((await askV6({},'POST')).code,405)
+assert.equal((await askV4({offset:-1})).code,400)
+assert.equal(calls,beforeV6)
+const packed6=await askV6()
+assert.equal(packed6.code,200)
+verifyYear6(packed6.body)
+assert.equal(packed6.headers['X-Calendar-Panel'],v6)
+assert.equal(packed6.headers['Cache-Control'],'private, no-store')
+assert.equal(packed6.headers['CDN-Cache-Control'],'no-store')
+assert.equal(packed6.headers['X-Calendar-Data-State'],'current')
+assert.ok(values6(packed6.body).every(v=>v!=='OFF'))
+const head6=await askV6({},'HEAD')
+assert.equal(head6.code,200)
+assert.equal(head6.ended,true)
+assert.equal(head6.headers['X-Calendar-Data-State'],'current')
+// V5 is unchanged: same keys, and its thirteen values (and `all`) match the
+// m0..m12 slice of V6 byte for byte.
+const packed5again=await askV5()
+verifyYear5(packed5again.body)
+for(let i=0;i<=12;i++)assert.equal(packed6.body['m'+i],packed5again.body['m'+i])
+assert.equal(packed6.body.all.split('§').slice(12).join('§'),packed5again.body.all)
+// Only the new 2025 provider year was read; HEAD and the repeat V5 reused it.
+assert.equal(calls,beforeV6+1)
+// Negative packed offsets directly against V4, including a leap-day scope.
+for(const offset of [-12,-1]){
+  const w=monthWindow({offset,zone:testZone,now:new Date(fakeTime)})
+  const events=[sample('past',w.month.toISODate(),w.month.plus({days:1}).toISODate(),'Past event')]
+  const packedPast=precise(w,events,{version:5,scope:'20261219',offset})
+  verifyMonth5(packedPast,precise(w,events,{version:4,scope:'20261219',offset}),offset)
+  assert.ok(packedPast.includes('Past%20event'))
+}
+const leapWindow=monthWindow({offset:-12,zone:testZone,now:new Date('2028-02-29T12:00:00Z')})
+assert.ok(precise(leapWindow,[],{version:5,scope:'20280229',offset:-12}).startsWith('V5|20280229|-12|202702|'))
+assert.throws(()=>precise(dw,[],{offset:-13}),/window/)
+assert.throws(()=>precise(dw,[],{offset:13}),/window/)
+// Partial sources: every month OFF, never a confirmed empty calendar.
+const noSources6=await askV6({token:'partial'})
+assert.equal(noSources6.code,200)
+verifyYear6(noSources6.body)
+assert.ok(values6(noSources6.body).every(v=>v==='OFF'))
+assert.equal(noSources6.headers['X-Calendar-Data-State'],'unavailable')
+for(const key of ['token','view','day_zone','offset','refresh']){
+  const duplicate=await guardedRead('2026-12-19T19:17Z',testZone,'202612192117',p=>{p.set('view',v6);p.append(key,p.get(key))})
+  assert.deepEqual(duplicate,[400,0,undefined])
+}
+console.log('PASS V6: 25 keys in order, chronological all, signed offsets, V5 byte-identical, auth/validation, HEAD, partial sources')
+
+// Provider reads group by calendar year (three years for +/-12 months) and
+// keep the V5 stale, capacity-fallback and rollover semantics.
+function yearRoute6(read,instant=fakeTime) {
+  let clock=instant,loads=0
+  const advance=ms=>{clock+=ms}
+  const route=calendarHandler({
+    now:()=>clock,background:()=>{},remote:()=>({get:async()=>null,set:async()=>{}}),renderDots,
+    unseal:async(token,audience)=>{
+      assert.equal(token,'fixture')
+      assert.equal(audience,'calendar-widget')
+      return {zone:testZone,sources:[sampleSources[0]]}
+    },
+    readEvents:async(state,range)=>{loads++;return read(range,advance)},info:s=>log.push(s)
+  })
+  const request=async(refresh='202612192117')=>{
+    const params=new URLSearchParams({view:v6,token:'fixture',day_zone:testZone,offset:'0',refresh})
+    const res={headers:{},setHeader(k,v){this.headers[k]=v},status(code){this.code=code;return this},json(body){this.body=body}}
+    await route({method:'GET',url:'/api/calendar-widget?'+params},res)
+    assert.equal(res.code,200)
+    verifyYear6(res.body)
+    return res
+  }
+  return {advance,request,loads:()=>loads}
+}
+const history=yearRoute6(()=>[
+  sample('past-year','2025-12-10','2025-12-11','Past year event'),
+  sample('past-half','2026-06-10','2026-06-11','Past half event'),
+  sample('future','2027-12-10','2027-12-11','Future event')
+])
+const historyRes=await history.request()
+assert.equal(history.loads(),3)
+assert.equal(historyRes.headers['X-Calendar-Data-State'],'current')
+assert.ok(historyRes.body.p12.includes('10:ALL%20DAY%0APast%20year%20event'))
+assert.ok(historyRes.body.p6.includes('10:ALL%20DAY%0APast%20half%20event'))
+assert.ok(historyRes.body.m12.includes('10:ALL%20DAY%0AFuture%20event'))
+// One provider year failing leaves only its months OFF.
+const partialYear=yearRoute6(range=>{
+  if(range.month.year===2025)throw new BridgeError('unavailable',502)
+  return []
+})
+const partialYearRes=await partialYear.request()
+assert.equal(partialYear.loads(),3)
+assert.equal(partialYearRes.body.p12,'OFF')
+assert.ok(values6(partialYearRes.body).slice(1).every(v=>v!=='OFF'))
+assert.equal(partialYearRes.headers['X-Calendar-Data-State'],'partial')
+// Annual capacity rejection falls back to monthly reads in each year; a
+// failing month stays OFF without taking its neighbours down.
+const dense6=yearRoute6(range=>{
+  if(range.weeks>50)throw new BridgeError('event_limit',502)
+  if(range.month.toFormat('yyyy-MM')==='2027-01')throw new BridgeError('provider_response_too_large',502)
+  return [sample('safe',range.month.toISODate(),range.month.plus({days:1}).toISODate())]
+})
+const dense6Res=await dense6.request()
+assert.equal(dense6.loads(),28)
+assert.equal(dense6Res.body.m1,'OFF')
+for(const offset of offsets6)if(offset!==1)
+  assert.ok(dense6Res.body[key6(offset)].includes('01:ALL%20DAY%0Asafe'),key6(offset))
+assert.equal(dense6Res.headers['X-Calendar-Data-State'],'partial')
+// Cold, concurrent and warm reuse; then stale data turns every month OFF.
+let block6=false
+const standard6=yearRoute6(range=>{
+  assert.ok(range.weeks>50)
+  if(block6)throw new BridgeError('unavailable',502)
+  return []
+})
+const [initial6,twin6]=await Promise.all([standard6.request(),standard6.request()])
+assert.deepEqual(initial6.body,twin6.body)
+assert.ok(values6(initial6.body).every(v=>v!=='OFF'))
+assert.deepEqual((await standard6.request()).body,twin6.body)
+assert.equal(standard6.loads(),3)
+block6=true
+standard6.advance(61000)
+const stale6=await standard6.request()
+assert.ok(values6(stale6.body).every(v=>v==='OFF'))
+assert.equal(stale6.headers['X-Calendar-Data-State'],'unavailable')
+const crossing6=yearRoute6((range,advance)=>{advance(2000);return []},Date.parse('2026-12-31T21:59:59Z'))
+assert.ok(values6((await crossing6.request('202612312359')).body).every(v=>v==='OFF'))
+console.log('PASS V6: three provider years, past/future events, partial year, capacity fallback isolation, stale data, rollover')
+
+// The 4,000,000-byte budget includes nearest months first
+// (0,+1,-1,+2,-2,+3,...), so it cuts the farthest months, never a record.
+const huge6=yearRoute6(range=>{
+  const events=[]
+  for(let d=range.start;d<range.end;d=d.plus({days:1})){
+    const date=d.toISODate()
+    events.push(sample(date,date,d.plus({days:1}).toISODate(),'x'.repeat(20000)))
+  }
+  return events
+})
+const huge6Res=await huge6.request()
+const included6=offsets6.filter(offset=>huge6Res.body[key6(offset)]!=='OFF')
+assert.deepEqual(included6,[-2,-1,0,1,2,3])
+assert.equal(huge6Res.headers['X-Calendar-Data-State'],'partial')
+console.log('PASS V6: byte budget keeps nearest months and cuts farthest first')
+
+// A provider-stage failure returns the offline 25-month payload, like V5.
+// (Simulated by failing the data-state header after the panel is built;
+// per-source failures already degrade to OFF months above.)
+async function offlineRoute6(method='GET'){
+  const route=calendarHandler({
+    now:()=>fakeTime,background:()=>{},remote:()=>({get:async()=>null,set:async()=>{}}),renderDots,
+    unseal:async()=>({zone:testZone,sources:[sampleSources[0]]}),
+    readEvents:async()=>[],info:s=>log.push(s)
+  })
+  const params=new URLSearchParams({view:v6,token:'fixture',day_zone:testZone,offset:'0',refresh:'202612192117'})
+  const res={headers:{},setHeader(k,v){if(k==='X-Calendar-Data-State')throw Error('header failed');this.headers[k]=v},
+    status(code){this.code=code;return this},end(){this.ended=true},json(body){this.body=body}}
+  await route({method,url:'/api/calendar-widget?'+params},res)
+  return res
+}
+const offline6=await offlineRoute6()
+assert.equal(offline6.code,502)
+verifyYear6(offline6.body)
+assert.ok(values6(offline6.body).every(v=>v==='OFF'))
+assert.equal(offline6.body.all,Array(25).fill('OFF').join('§'))
+const offlineHead6=await offlineRoute6('HEAD')
+assert.equal(offlineHead6.code,502)
+assert.equal(offlineHead6.ended,true)
+assert.equal(offlineHead6.body,undefined)
+assert.ok(!/Past year event|Past half event|Future event|Example appointment|Hidden detail|token=|day_zone=|mock|refresh=|20261219|fixture/.test(log.join('\n')))
+console.log('PASS V6: offline 25-month error payload, HEAD error, private logs')

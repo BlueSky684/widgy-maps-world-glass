@@ -36,16 +36,22 @@ function panelScope(params,window,now) {
   return scope;
 }
 
-// Packed transport for Widgy: `all` is m0..m12 joined by '§' so the widget
-// needs one JSON field instead of thirteen. Month values are ASCII-encoded
-// (dayPanel version 5 / 'OFF') and never contain '§', so no escaping is
-// needed and all.split('§') returns m0..m12 exactly.
-function withYearAll(payload) {
-  payload.all=Array.from({length:13},(_,i)=>payload['m'+i]).join('§');
+// Packed transport for Widgy: `all` is every month joined by '§' in
+// chronological order so the widget needs one JSON field instead of
+// thirteen (year-panel-v5: m0..m12) or twenty-five (year-panel-v6:
+// p12..p1 for offsets -12..-1, then m0..m12). Month values are
+// ASCII-encoded (dayPanel version 5 / 'OFF') and never contain '§', so no
+// escaping is needed and all.split('§') returns the months exactly.
+const yearOffsets=view=>view==='year-panel-v6'
+  ? Array.from({length:25},(_,i)=>i-12)
+  : Array.from({length:13},(_,i)=>i);
+const yearKey=offset=>offset<0?'p'+(-offset):'m'+offset;
+function withYearAll(payload,offsets=yearOffsets('year-panel-v5')) {
+  payload.all=offsets.map(offset=>payload[yearKey(offset)]).join('§');
   return payload;
 }
-function offlineYear() {
-  return withYearAll(Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF'])));
+function offlineYear(offsets=yearOffsets('year-panel-v5')) {
+  return withYearAll(Object.fromEntries(offsets.map(offset=>[yearKey(offset),'OFF'])),offsets);
 }
 
 // day-v1 rate limit, per token hash, in-process only. Distributed limiting
@@ -85,12 +91,13 @@ function dayBody(date,zone,state,events,window) {
     rows:state==='unavailable'?[]:shown,text};
 }
 
-// One rolling year covers two provider years. Share the existing, account-
-// scoped source cache with V3/V4. Never cache the encoded widget response.
-async function yearPanel(state,token,window,now,scope,params,trace) {
+// One rolling year covers two provider years; the +/-12-month panel covers
+// up to three. Share the existing, account-scoped source cache with V3/V4.
+// Never cache the encoded widget response.
+async function yearPanel(state,token,window,now,scope,params,trace,offsets) {
   const zone=window.zone,account=createHash('sha256').update(token).digest('hex');
   const groups=new Map(),months=[];
-  for(let offset=0;offset<=12;offset++) {
+  for(const offset of offsets) {
     const frame=offset===0?window:monthWindow({offset,zone,now});
     const year=frame.month.year;
     if(!groups.has(year))groups.set(year,{range:yearProviderWindow({offset,zone,now}),items:[]});
@@ -118,12 +125,15 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
     await Promise.all([worker(),worker()]);
   }));
   trace.yearStale=months.some(m=>m.provider?.state==='STALE-TIMEOUT');
-  // Start from the m0..m12 envelope only, so the byte budget below (and
+  // Start from the month-key envelope only, so the byte budget below (and
   // therefore which months are included) is unchanged; `all` is added last.
-  const payload=Object.fromEntries(Array.from({length:13},(_,i)=>['m'+i,'OFF']));
+  const payload=Object.fromEntries(offsets.map(offset=>[yearKey(offset),'OFF']));
   // Count complete ASCII strings plus the JSON envelope, never cut a record.
+  // Include nearest months first (0,+1,-1,+2,-2,...) so the budget cuts the
+  // farthest months; for offsets 0..12 this is the original order.
   let bytes=JSON.stringify(payload).length;
-  for(const {frame,range,provider,offset} of months) {
+  const nearest=[...months].sort((a,b)=>Math.abs(a.offset)-Math.abs(b.offset) || b.offset-a.offset);
+  for(const {frame,range,provider,offset} of nearest) {
     if(!provider || provider.missingSources || !(provider.availability==='current' || provider.state==='STALE-TIMEOUT'))continue;
     try {
       const {entry}=provider;
@@ -134,19 +144,19 @@ async function yearPanel(state,token,window,now,scope,params,trace) {
       const value=dayPanel(days,e=>eventTimes(e,zone),frame.month,
         {version:5,window:frame,scope,offset,sources:state.sources});
       if(bytes+value.length-3>4000000)continue;
-      payload['m'+offset]=value;
+      payload[yearKey(offset)]=value;
       bytes+=value.length-3;
     } catch { /* Invalid grid, event, or encoding: do not return a partial month. */ }
   }
   // Check again after all provider I/O and formatting, including midnight.
   const end=new Date();
   try {
-    if(panelScope(params,window,end)!==scope)return offlineYear();
-  } catch {return offlineYear();}
+    if(panelScope(params,window,end)!==scope)return offlineYear(offsets);
+  } catch {return offlineYear(offsets);}
   for(const {provider,offset} of months) {
-    if(provider?.availability==='current' && !(provider.entry.until>end.getTime()))payload['m'+offset]='OFF';
+    if(provider?.availability==='current' && !(provider.entry.until>end.getTime()))payload[yearKey(offset)]='OFF';
   }
-  return withYearAll(payload);
+  return withYearAll(payload,offsets);
 }
 
 export function clientMaxAge(snapshot,providerUntil,instant=Date.now(),agendaUntil=Infinity){
@@ -194,7 +204,7 @@ export default async function handler(req,res) {
     const state=await unseal(token,'calendar-widget');
     if (!state?.sources?.length || state.sources.length>6) throw new BridgeError('unauthorized',401);
     const view=url.searchParams.get('view') || 'today';
-    const packedYear=view==='year-panel-v5';
+    const packedYear=view==='year-panel-v5' || view==='year-panel-v6';
     const preciseDays=view==='day-panel-v3' || view==='day-panel-v4' || packedYear;
     const selectedDays=view==='day-panel-v1' || view==='day-panel-v2' || preciseDays;
     if(preciseDays && (['token','view','day_zone','offset','refresh'].some(name=>url.searchParams.getAll(name).length!==1)
@@ -286,9 +296,10 @@ export default async function handler(req,res) {
       res.setHeader('Cache-Control','private, no-store');
       res.setHeader('Content-Type','application/json; charset=utf-8');
       res.setHeader('X-Calendar-Panel',view);
-      const panel=await yearPanel(state,token,window,now,scope,url.searchParams,trace);
-      const count=Array.from({length:13},(_,i)=>panel['m'+i]).filter(v=>v!=='OFF').length;
-      res.setHeader('X-Calendar-Data-State',count===13?(trace.yearStale?'stale':'current'):count?'partial':'unavailable');
+      const offsets=yearOffsets(view);
+      const panel=await yearPanel(state,token,window,now,scope,url.searchParams,trace,offsets);
+      const count=offsets.map(offset=>panel[yearKey(offset)]).filter(v=>v!=='OFF').length;
+      res.setHeader('X-Calendar-Data-State',count===offsets.length?(trace.yearStale?'stale':'current'):count?'partial':'unavailable');
       report('prepared',{status:200,availableMonths:count});
       return req.method==='HEAD'?res.status(200).end():res.status(200).json(panel);
     }
@@ -409,8 +420,8 @@ export default async function handler(req,res) {
     return req.method==='HEAD'?res.status(200).end():res.status(200).send(png);
   } catch(error) {
     report('failed',{status:error instanceof BridgeError?error.status:502,stage});
-    if(trace.view==='year-panel-v5' && stage==='provider')
-      return req.method==='HEAD'?res.status(502).end():res.status(502).json(offlineYear());
+    if((trace.view==='year-panel-v5' || trace.view==='year-panel-v6') && stage==='provider')
+      return req.method==='HEAD'?res.status(502).end():res.status(502).json(offlineYear(yearOffsets(trace.view)));
     if((trace.view==='day-panel-v1' || trace.view==='day-panel-v2' || trace.view==='day-panel-v3' || trace.view==='day-panel-v4') && (stage==='provider' || stage==='response')){
       res.setHeader('Cache-Control','private, no-store');
       return req.method==='HEAD'?res.status(502).end():res.status(502).json({source:'unavailable'});
