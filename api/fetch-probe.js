@@ -40,5 +40,5 @@ export default async function handler(req, res) {
     return res.status(405).end();
   }
   if (req.method === 'OPTIONS') return res.status(204).end();
-  return res.status(200).json({probe:'WIDGY_FETCH_OK'});
+  return res.status(200).json({probe:'HOME_GLASS_FETCH_OK'});
 }

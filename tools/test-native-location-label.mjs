@@ -48,11 +48,11 @@ test('fresh responses keep the original private expiry, stale/expired ones stay 
 });
 
 test('the existing authorization and exact coordinates remain mandatory',async()=>{
-  const env={BIGDATACLOUD_API_KEY:'synthetic',WIDGY_LOCATION_ACCESS_TOKEN:'x'.repeat(43)};
+  const env={BIGDATACLOUD_API_KEY:'synthetic',HOME_GLASS_LOCATION_ACCESS_TOKEN:'x'.repeat(43)};
   const authorize=url=>authorizeLocation(url,env);
   let calls=0;
   const handler=native({authorize,resolve:async p=>{calls++;assert.deepEqual(p,point);return result();}});
-  const query='&location_key='+env.WIDGY_LOCATION_ACCESS_TOKEN;
+  const query='&location_key='+env.HOME_GLASS_LOCATION_ACCESS_TOKEN;
   const res=response();await handler({...request,url:request.url+query},res);
   assert.equal(res.body.text,'City A, Country');assert.equal(calls,1);
   const comma=response();await handler({...request,url:request.url.replace('lat=1&lon=2','lat=%201%2C0%20&lon=2%2C0')+query},comma);
@@ -82,8 +82,8 @@ test('wrong-point, malformed, failed and timed-out results cannot publish false 
 
 test('only the explicit label route returns native text; legacy route keeps its contract',async()=>{
   const {default:dispatch}=await import('../api/fetch-probe.js');
-  const before=process.env.WIDGY_LOCATION_ACCESS_TOKEN;
-  delete process.env.WIDGY_LOCATION_ACCESS_TOKEN;
+  const before=process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN;
+  delete process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN;
   try {
     const res=response();await dispatch(request,res);
     assert.equal(res.statusCode,200);assert.deepEqual(res.body,{text:'Location unavailable'});
@@ -91,7 +91,7 @@ test('only the explicit label route returns native text; legacy route keeps its 
     assert.equal(legacy.statusCode,503);assert.deepEqual(legacy.body,{error:'Location unavailable'});
     assert.equal(legacy.headers['Access-Control-Allow-Origin'],'*');
   }finally {
-    if(before===undefined)delete process.env.WIDGY_LOCATION_ACCESS_TOKEN;
-    else process.env.WIDGY_LOCATION_ACCESS_TOKEN=before;
+    if(before===undefined)delete process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN;
+    else process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN=before;
   }
 });

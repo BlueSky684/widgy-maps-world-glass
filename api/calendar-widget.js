@@ -7,7 +7,7 @@ import {BridgeError,origin,privateHeaders,unseal} from '../lib/calendar-bridge/s
 import {monthWindow,renderDots} from '../lib/calendar-bridge/dots.js';
 import {readEvents} from '../lib/calendar-bridge/providers.js';
 import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../lib/calendar-bridge/widget-fields.js';
 import {preparedDaysFor} from '../lib/calendar-bridge/prepared-days.js';
 import {homeAgenda,homeAgendaFields} from '../lib/calendar-bridge/home-agenda.js';
 import {cachedEvents} from '../lib/calendar-bridge/provider-cache.js';
@@ -20,7 +20,7 @@ import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/cale
 import {DateTime} from 'luxon';
 import {strongETag,etagMatches} from '../lib/cache-helpers.js';
 
-// Widgy can reuse a render for several hours. Its date must be today's
+// The widget can reuse a render for several hours. Its date must be today's
 // date in the requested zone, and the minute must exist (including DST).
 function panelScope(params,window,now) {
   const stamp=params.get('refresh');
@@ -36,7 +36,7 @@ function panelScope(params,window,now) {
   return scope;
 }
 
-// Packed transport for Widgy: `all` is every month joined by '§' in
+// Packed transport for the widget: `all` is every month joined by '§' in
 // chronological order so the widget needs one JSON field instead of
 // thirteen (year-panel-v5: m0..m12) or twenty-five (year-panel-v6:
 // p12..p1 for offsets -12..-1, then m0..m12). Month values are
@@ -196,7 +196,7 @@ export default async function handler(req,res) {
   try {
     if (req.method!=='GET' && req.method!=='HEAD') throw new BridgeError('method_not_allowed',405);
     const url=new URL(req.url,origin()),token=url.searchParams.get('token');
-    nativeFields=url.searchParams.get('format')==='widgy';
+    nativeFields=['widgy','widget'].includes(url.searchParams.get('format')); // 'widgy' kept as legacy alias
     compactAgenda=nativeFields && url.searchParams.get('agenda')==='home-v1';
     sourceTimes=url.searchParams.get('time_metadata')==='source-v1';
     presentation=url.searchParams.get('presentation')==='agenda-v2';
@@ -390,7 +390,7 @@ export default async function handler(req,res) {
       res.setHeader('Content-Type','application/json; charset=utf-8');
       res.setHeader('X-Calendar-Provider-Cache',providerCache);
       res.setHeader('Server-Timing',`calendar;dur=${(performance.now()-started).toFixed(1)}`);
-      const body=nativeMetadata?{encoded:encodeURIComponent(JSON.stringify({version:1,raw:originalSnapshot,presented:displayed}))}:nativeFields?widgyFields(snapshot):snapshot;
+      const body=nativeMetadata?{encoded:encodeURIComponent(JSON.stringify({version:1,raw:originalSnapshot,presented:displayed}))}:nativeFields?widgetFields(snapshot):snapshot;
       if(unifiedView)body.agenda=unifiedView;
       if(nativeFields && sourceTimes)Object.assign(body,sourceTimeFields(snapshot));
       if(nativeFields && presentation)Object.assign(body,agendaPresentationFields(snapshot));
@@ -430,7 +430,7 @@ export default async function handler(req,res) {
       ...(compactAgenda?homeAgendaFields(null):{}),
       ...(nativeFields && sourceTimes?sourceTimeFields(null):{}),
       ...(nativeFields && presentation?agendaPresentationFields(null):{}),
-      ...(nativeFields?widgyFields(null):{}),error:error instanceof BridgeError?error.code:'calendar_read_failed'});
+      ...(nativeFields?widgetFields(null):{}),error:error instanceof BridgeError?error.code:'calendar_read_failed'});
   }
 }
 

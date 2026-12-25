@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import handler from '../api/fetch-probe.js';
 
-const saved = Object.fromEntries(['BIGDATACLOUD_API_KEY', 'WIDGY_LOCATION_ACCESS_TOKEN'].map(k => [k, process.env[k]]));
+const saved = Object.fromEntries(['BIGDATACLOUD_API_KEY', 'HOME_GLASS_LOCATION_ACCESS_TOKEN'].map(k => [k, process.env[k]]));
 const response = () => ({
   headers: {},
   setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
@@ -21,7 +21,7 @@ async function request(method, query = '', headers = {}) {
 }
 try {
   delete process.env.BIGDATACLOUD_API_KEY;
-  delete process.env.WIDGY_LOCATION_ACCESS_TOKEN;
+  delete process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN;
   // Preflight must never depend on geocoding, GPS, a token, or provider config.
   const preflight = await request('OPTIONS', '', {
     'access-control-request-method': 'GET',
@@ -35,7 +35,7 @@ try {
   }
   assert.equal((await request('GET', '&lat=1&lon=2')).code, 503);
   process.env.BIGDATACLOUD_API_KEY = 'test-provider-key';
-  process.env.WIDGY_LOCATION_ACCESS_TOKEN = 'x'.repeat(43);
+  process.env.HOME_GLASS_LOCATION_ACCESS_TOKEN = 'x'.repeat(43);
   const forbidden = await request('GET', '&lat=1&lon=2');
   assert.equal(forbidden.code, 403);
   assert.deepEqual(forbidden.body, {error: 'Location unavailable'});

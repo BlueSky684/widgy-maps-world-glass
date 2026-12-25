@@ -4,7 +4,7 @@ import {DateTime} from 'luxon';
 import {googleEvents,monthWindow,eventsByDay,dayDots} from '../lib/calendar-bridge/dots.js';
 import {icalEvents} from '../lib/calendar-bridge/ical-events.js';
 import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../lib/calendar-bridge/widget-fields.js';
 import {sourceTimeMetadata,withSourceTimeMetadata,sourceTimeFields} from '../lib/calendar-bridge/source-timezones.js';
 import {seal} from '../lib/calendar-bridge/security.js';
 import handler from '../api/calendar-widget.js';
@@ -59,7 +59,7 @@ test('regular meetings preserve the existing display-zone policy and time orderi
   const {sourceTimes,...plain}=after.rows[0];assert.deepEqual(plain,before.rows[0]);
   assert.deepEqual(after.home,before.home);assert.equal(sourceTimes.end.time,'09:15');
   assert.equal(before.rows[0].sourceTimes,undefined);
-  const originalFields=widgyFields(before),newFields=widgyFields(after);
+  const originalFields=widgetFields(before),newFields=widgetFields(after);
   for(const key of Object.keys(originalFields).filter(k=>k!=='encoded'))assert.deepEqual(newFields[key],originalFields[key]);
 });
 

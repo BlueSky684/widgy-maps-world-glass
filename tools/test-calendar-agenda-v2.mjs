@@ -7,7 +7,7 @@ import {DateTime} from 'luxon';
 import {BridgeError,privateHeaders} from '../lib/calendar-bridge/security.js';
 import {monthWindow,eventsByDay,dayDots} from '../lib/calendar-bridge/dots.js';
 import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../lib/calendar-bridge/widget-fields.js';
 import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/calendar-bridge/agenda-presentation.js';
 import {sourceZone} from '../lib/calendar-bridge/source-timezones.js';
 import {preparedDaysFor} from '../lib/calendar-bridge/prepared-days.js';
@@ -119,7 +119,7 @@ test('handler authenticates first, isolates day-zone caches, and preserves legac
  class Clock extends Date{constructor(...args){super(...(args.length?args:[time]));}static now(){return time;}}
  const code=readFileSync(new URL('../api/calendar-widget.js',import.meta.url),'utf8').replace(/^import .*;\n/gm,'').replace('export default async function handler','async function handler').replace('export function clientMaxAge','function clientMaxAge');
  const handler=vm.runInNewContext(code+'\nhandler',{Date:Clock,URL,performance,createHash,BridgeError,privateHeaders,monthWindow,
-  widgetSnapshot,widgyFields,preparedDaysFor,homeAgenda,homeAgendaFields,calendarGrid,sourceZone,flightProfiles,presentAgenda,agendaPresentationFields,DateTime,strongETag,etagMatches,
+  widgetSnapshot,widgetFields,preparedDaysFor,homeAgenda,homeAgendaFields,calendarGrid,sourceZone,flightProfiles,presentAgenda,agendaPresentationFields,DateTime,strongETag,etagMatches,
   console:{info(){}},origin:()=> 'https://example.invalid',cachedEvents:createProviderCache({now:()=>time}),
   unseal:async token=>{if(token!=='test')throw new BridgeError('unauthorized',401);return {zone:'Asia/Jerusalem',sources:[{provider:'google',id:'fixture',color:0}]};},
   readEvents:async()=>{reads++;return [flight,stay];}});

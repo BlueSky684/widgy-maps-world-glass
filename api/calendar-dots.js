@@ -3,7 +3,7 @@ import {BridgeError,origin,privateHeaders,unseal} from '../lib/calendar-bridge/s
 import {monthWindow,renderDots} from '../lib/calendar-bridge/dots.js';
 import {readEvents} from '../lib/calendar-bridge/providers.js';
 
-// Short per-process reuse for Widgy's simultaneous image requests, never a public CDN cache.
+// Short per-process reuse for The widget’s simultaneous image requests, never a public CDN cache.
 const cache=new Map();
 export default async function handler(req,res) {
   privateHeaders(res);

@@ -16,7 +16,7 @@ for(const result of [[0,40000],[2,5],[-1,0],[1,40001],[1,-1],null]){
 await assert.rejects(createBudget({env:()=>({})})(),/budget_unavailable/);
 await assert.rejects(createBudget({env,fetcher:async()=>{throw Error('offline');}})(),/budget_unavailable/);
 let providerCalls=0;
-const options={env:()=>({BIGDATACLOUD_API_KEY:'fixture',WIDGY_LOCATION_ACCESS_TOKEN:'x'.repeat(43)}),cache:()=>({get:async()=>null}),fetcher:async()=>{providerCalls++;throw Error('should not be called');},reserve:async()=>{throw Error('budget_exhausted');}};
+const options={env:()=>({BIGDATACLOUD_API_KEY:'fixture',HOME_GLASS_LOCATION_ACCESS_TOKEN:'x'.repeat(43)}),cache:()=>({get:async()=>null}),fetcher:async()=>{providerCalls++;throw Error('should not be called');},reserve:async()=>{throw Error('budget_exhausted');}};
 await assert.rejects(createSharedLocation(options)({latitude:1,longitude:2}),/location_unavailable/);
 assert.equal(providerCalls,0);
 const entry={latitude:1,longitude:2,city:'Fixture',countryName:'Fixture',observedAt:Date.now()};

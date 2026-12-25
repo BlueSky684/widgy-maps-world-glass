@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1377" viewBox="0 0 1135 1184"><title>Widgy Health native layer artwork</title><defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="1377" viewBox="0 0 1135 1184"><title>Home Glass Health native layer artwork</title><defs>
 <linearGradient id="outer" x1="0" y1="0" x2=".4" y2="1"><stop stop-color="#1a2831"/><stop offset=".35" stop-color="#0d1920"/><stop offset="1" stop-color="#080f14"/></linearGradient>
 <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#adc6d5" stop-opacity=".88"/><stop offset=".3" stop-color="#536874" stop-opacity=".65"/><stop offset=".7" stop-color="#31434e"/><stop offset="1" stop-color="#7a8f9d" stop-opacity=".65"/></linearGradient>
 <linearGradient id="panel" x2=".8" y2="1"><stop stop-color="#0d1a22"/><stop offset="1" stop-color="#091218"/></linearGradient>

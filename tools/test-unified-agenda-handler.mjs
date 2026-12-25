@@ -11,7 +11,7 @@ import {yearProviderWindow,yearPreparedDaysFor} from '../lib/calendar-bridge/yea
 import {preparedDaysFor} from '../lib/calendar-bridge/prepared-days.js';
 import {createResilientEvents} from '../lib/calendar-bridge/resilient-events.js';
 import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../lib/calendar-bridge/widget-fields.js';
 import {sourceZone,sourceTimeFields} from '../lib/calendar-bridge/source-timezones.js';
 import {flightProfiles,presentAgenda,agendaPresentationFields} from '../lib/calendar-bridge/agenda-presentation.js';
 import {DateTime} from 'luxon';
@@ -30,7 +30,7 @@ const resilientEvents=createResilientEvents({freshMs:60000,now:()=>time,backgrou
 },remote:()=>({get:async k=>remote.get(k),set:async(k,v)=>remote.set(k,v)})});
 const handler=vm.runInNewContext(code+'\nhandler',{Date:Clock,URL,performance,createHash,BridgeError,privateHeaders,
  console:{info:s=>logs.push(JSON.parse(s))},origin:()=> 'https://example.invalid',monthWindow,monthProviderWindow,monthViewEntry,
- yearProviderWindow,yearPreparedDaysFor:(entry,...args)=>{if(!entry.dayIndex)indexBuilds++;return yearPreparedDaysFor(entry,...args);},preparedDaysFor,resilientEvents,widgetSnapshot,widgyFields,sourceZone,sourceTimeFields,
+ yearProviderWindow,yearPreparedDaysFor:(entry,...args)=>{if(!entry.dayIndex)indexBuilds++;return yearPreparedDaysFor(entry,...args);},preparedDaysFor,resilientEvents,widgetSnapshot,widgetFields,sourceZone,sourceTimeFields,
  flightProfiles,presentAgenda,agendaPresentationFields,DateTime,strongETag,etagMatches,unifiedAgenda,
  unseal:async token=>{if(token==='bad')throw new BridgeError('unauthorized',401);return state;},
  renderDots:async(...args)=>{renders++;if(rejectRender){rejectRender=false;throw Error('synthetic render failure');}return renderDots(...args);}

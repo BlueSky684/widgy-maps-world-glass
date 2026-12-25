@@ -30,7 +30,7 @@ test('end to end: a provider answer for the cell reaches the map after a move',a
   let calls=0;
   const resolve=createSharedLocation({
     cache:()=>({get:async()=>null,set:async()=>{}}),
-    env:()=>({BIGDATACLOUD_API_KEY:'k',WIDGY_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
+    env:()=>({BIGDATACLOUD_API_KEY:'k',HOME_GLASS_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
     reserve:async()=>{},defer:()=>{},
     fetcher:async url=>{calls++;const u=new URL(url);return {ok:true,json:async()=>({
       latitude:Number(u.searchParams.get('latitude')),

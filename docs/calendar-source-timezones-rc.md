@@ -2,11 +2,11 @@
 
 This opt-in read path preserves explicit start/end time-zone metadata before
 provider normalization discards it. It does not classify events as flights or
-change existing Widgy field values, permissions, tokens, event ordering, dates,
+change existing widget field values, permissions, tokens, event ordering, dates,
 Home selection, month dots, Health data or native widget geometry.
 
 For an already authorized `view=today` request, `time_metadata=source-v1` adds
-`sourceTimes` to the existing four rows. With `format=widgy`, corresponding flat
+`sourceTimes` to the existing four rows. With `format=widget` (legacy `format=widgy` still accepted), corresponding flat
 `calendar_event_N_*_source_*` fields are also returned. These use `HH:mm` and
 include the local date, explicit source zone and offset. All-day rows have no
 source time metadata. Missing, invalid or floating endpoint data stays incomplete;

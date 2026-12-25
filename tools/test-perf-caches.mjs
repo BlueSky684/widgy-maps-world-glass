@@ -48,7 +48,7 @@ test('city cell rounds to 4 decimals and negative cache saves quota',async()=>{
   let calls=0,reserves=0,time=1000000;
   const resolve=createSharedLocation({
     cache:()=>({get:async()=>null,set:async()=>{}}),now:()=>time,
-    env:()=>({BIGDATACLOUD_API_KEY:'k',WIDGY_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
+    env:()=>({BIGDATACLOUD_API_KEY:'k',HOME_GLASS_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
     reserve:async()=>{reserves++;},defer:()=>{},
     fetcher:async()=>{calls++;throw Error('offline');}});
   await assert.rejects(resolve({latitude:31.67001,longitude:34.57001}));
@@ -65,7 +65,7 @@ test('city reply echoes the exact caller point, not the rounded cache cell',asyn
   let calls=0;
   const resolve=createSharedLocation({
     cache:()=>({get:async()=>null,set:async()=>{}}),now:()=>1000000,
-    env:()=>({BIGDATACLOUD_API_KEY:'k',WIDGY_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
+    env:()=>({BIGDATACLOUD_API_KEY:'k',HOME_GLASS_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
     reserve:async()=>{},defer:()=>{},
     fetcher:async url=>{calls++;const u=new URL(url);return {ok:true,json:async()=>({
       latitude:Number(u.searchParams.get('latitude')),

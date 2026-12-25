@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {eventsByDay,monthWindow,googleEvents} from '../lib/calendar-bridge/dots.js';
 import {widgetSnapshot} from '../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../lib/calendar-bridge/widget-fields.js';
 import {homeAgenda,homeAgendaFields} from '../lib/calendar-bridge/home-agenda.js';
 import handler,{clientMaxAge} from '../api/calendar-widget.js';
 
@@ -32,7 +32,7 @@ test('finished events leave the Home count while the full-day Calendar data stay
   const items=[event('finished','09:00','10:00'),event('next','13:00','14:00'),event('last','18:30','19:30')];
   const {agenda,snapshot}=render(items);
   assert.equal(agenda.remaining,2);assert.equal(agenda.meta,'TODAY · 2 EVENTS');
-  assert.equal(snapshot.total,3);assert.equal(widgyFields(snapshot).calendar_home_count,'3');
+  assert.equal(snapshot.total,3);assert.equal(widgetFields(snapshot).calendar_home_count,'3');
   assert.equal(render(items,new Date('2026-11-01T12:00:00Z')).agenda.meta,'TODAY');
   const done=render(items,new Date('2026-11-01T18:00:00Z')).agenda;
   assert.equal(done.remaining,0);assert.equal(done.title,'No more events today');

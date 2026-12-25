@@ -18,7 +18,7 @@ export default async function handler(req, res) {
     params.searchParams.set('lat', typeof body?.lat === 'string' ? body.lat : '');
     params.searchParams.set('lon', typeof body?.lon === 'string' ? body.lon : '');
     const point = authorizeLocation(params, {
-      WIDGY_LOCATION_ACCESS_TOKEN: process.env.WIDGY_MAP_FILE_ACCESS_TOKEN
+      HOME_GLASS_LOCATION_ACCESS_TOKEN: process.env.HOME_GLASS_MAP_FILE_ACCESS_TOKEN || process.env.WIDGY_MAP_FILE_ACCESS_TOKEN
     }, {requireProvider: false});
     const result = await resolveMapCity(point);
     // State only: never log coordinates, city names, tokens or provider errors.

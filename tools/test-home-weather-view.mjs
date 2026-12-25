@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createWeatherHandler} from '../lib/weather/handler.js';
-import {widgyData,homeWidgyData,HOME_WEATHER_FIELDS} from '../lib/weather/widgy-data.js';
+import {widgetData,homeWidgetData,HOME_WEATHER_FIELDS} from '../lib/weather/widget-data.js';
 
 const now=Date.parse('2026-11-06T08:00:00Z');
 const data={zone:'Asia/Jerusalem',at:now,current:{temperature:24,label:'Partly Cloudy',icon:'partly',wind:11},hours:[],days:[{high:27,low:19,sunrise:'06:02',sunset:'16:47'}]};
@@ -42,11 +42,11 @@ test('every displayed Home field remains exact across missing values, all artwor
   for(const icon of ['sun','moon','partly','night_cloud','cloud','light_rain','heavy_rain','snow','storm','fog','wind',null])for(const temperature of [null,0,-8,24]){
     const value={...data,current:{...data.current,icon,temperature}};
     for(const state of ['fresh','stale','unavailable']){
-      const full=widgyData(value,{aqi:air,state}),home=homeWidgyData(value,{state});
+      const full=widgetData(value,{aqi:air,state}),home=homeWidgetData(value,{state});
       for(const key of Object.keys(home))assert.deepEqual(home[key],full[key],key);
     }
   }
-  for(const key of HOME_WEATHER_FIELDS)assert.equal(homeWidgyData(null)[key],widgyData(null)[key]);
+  for(const key of HOME_WEATHER_FIELDS)assert.equal(homeWidgetData(null)[key],widgetData(null)[key]);
 });
 
 test('unavailable location never starts providers and retains original Home placeholders',async()=>{

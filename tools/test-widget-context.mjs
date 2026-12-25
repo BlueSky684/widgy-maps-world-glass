@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createWidgetContext} from '../lib/widget-context.js';
 import {createWeatherHandler} from '../lib/weather/handler.js';
 import {createNativeLocationHandler} from '../lib/location/native-label.js';
-import {homeWidgyData} from '../lib/weather/widgy-data.js';
+import {homeWidgetData} from '../lib/weather/widget-data.js';
 const fixtures={calendar:{encoded:'PRIVATE_EVENT_DATA'},weather:{icon_status:'Clear',temperature:'23°C'},location:{text:'PRIVATE_CITY'}};
 const keys=Object.keys(fixtures),logs=[],seen=[];
 function response(){return {statusCode:200,headers:{},setHeader(k,v){this.headers[k.toLowerCase()]=v;},status(c){this.statusCode=c;return this;},json(b){this.body=b;return this;},end(){return this;}};}
@@ -28,7 +28,7 @@ for(const key of keys){for(const failure of ['throw','status','malformed','impor
   const r=await call({...loaders({[key]:handler}),...(failure==='import'?{[key]:async()=>{throw Error('PRIVATE_IMPORT');}}:{})});
   assert.equal(r.statusCode,200);assert.match(r.headers['cache-control'],/^private, no-store(?:, max-age=0)?$/);
   for(const other of keys.filter(x=>x!==key))assert.deepEqual(r.body[other],fixtures[other]);
-  assert.deepEqual(r.body[key],key==='calendar'?{encoded:''}:key==='location'?{text:'Location unavailable'}:homeWidgyData(null));
+  assert.deepEqual(r.body[key],key==='calendar'?{encoded:''}:key==='location'?{text:'Location unavailable'}:homeWidgetData(null));
 }}
 let time=0;
 const timed=await call({clock:()=>time,...Object.fromEntries(keys.map((key,i)=>[key,async()=>async(req,res)=>{if(i===2){await new Promise(r=>setImmediate(r));time=7000;}res.setHeader('Cache-Control',`private, max-age=${i===0?10:30}`);res.json(fixtures[key]);}]))});

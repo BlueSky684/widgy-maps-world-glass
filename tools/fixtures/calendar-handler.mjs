@@ -15,7 +15,7 @@ import {createProviderCache} from '../../lib/calendar-bridge/provider-cache.js';
 import {createAnnualProviderCache} from '../../lib/calendar-bridge/annual-provider-cache.js';
 import {preparedDaysFor} from '../../lib/calendar-bridge/prepared-days.js';
 import {widgetSnapshot} from '../../lib/calendar-bridge/widget-data.js';
-import {widgyFields} from '../../lib/calendar-bridge/widgy-fields.js';
+import {widgetFields} from '../../lib/calendar-bridge/widget-fields.js';
 import {homeAgenda,homeAgendaFields} from '../../lib/calendar-bridge/home-agenda.js';
 import {DateTime} from 'luxon';
 import {strongETag,etagMatches} from '../../lib/cache-helpers.js';
@@ -38,7 +38,7 @@ export function calendarHandler({now,remote,background,readEvents,unseal,renderD
     yearProviderWindow,yearPreparedDaysFor,readYearRange:createYearRangeReader({now}),
     cachedEvents:createProviderCache(cacheOptions),cachedAnnualEvents:createAnnualProviderCache(cacheOptions),
     resilientEvents:createResilientEvents({...cacheOptions,read:readEvents}),
-    preparedDaysFor,widgetSnapshot,widgyFields,homeAgenda,homeAgendaFields,
+    preparedDaysFor,widgetSnapshot,widgetFields,homeAgenda,homeAgendaFields,
     unseal,readEvents,renderDots,dayPanel,eventTimes,sourceZone,DateTime,strongETag,etagMatches
   });
 }
