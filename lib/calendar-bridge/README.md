@@ -21,7 +21,7 @@ The page can generate the first two values locally in the browser. Save the setu
 
 Enable Google Calendar API. Register this exact OAuth redirect URI:
 
-`https://home-glass-git-f50-widget-test-blue-sky12.vercel.app/api/calendar-bridge?op=google-callback`
+`https://widgy-maps-world-glass-git-f50-widget-test-blue-sky12.vercel.app/api/calendar-bridge?op=google-callback`
 
 The application requests `calendar.events.readonly` and `calendar.calendarlist.readonly` only. With Google's external OAuth consent screen in Testing, the refresh token expires in seven days; address the publishing/verification settings for continued use. No claim is made that an unconfigured OAuth project is already authorized.
 
