@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveMapCity} from '../lib/location/map-city.js';
+import {resolveMapCity,MAP_CITY_DEADLINE_MS} from '../lib/location/map-city.js';
 import {createSharedLocation} from '../lib/location/shared.js';
 
 // Regression 2026-12-20 (Ashdod -> Ashkelon): Scripting sends 5 decimals,
@@ -53,4 +53,28 @@ test('a slow lookup times out for the image but keeps warming the cache',async()
   assert.deepEqual(result,{city:null,state:'TIMEOUT'});
   release();
   assert.deepEqual(await deferred[0],{city:'Ashkelon',state:'LOOKUP'});
+});
+
+// Regression 2026-12-25: Vercel carries only WIDGY_* env names; the resolver
+// required HOME_GLASS_LOCATION_ACCESS_TOKEN with no fallback, so every city
+// lookup threw not_configured and the map lost its city name (worst after a
+// move to a fresh data folder with no local city cache).
+test('resolver works with only the legacy WIDGY token configured',async()=>{
+  const resolve=createSharedLocation({
+    cache:()=>({get:async()=>null,set:async()=>{}}),
+    env:()=>({BIGDATACLOUD_API_KEY:'k',WIDGY_LOCATION_ACCESS_TOKEN:'t'.repeat(32)}),
+    reserve:async()=>{},defer:()=>{},
+    fetcher:async url=>{const u=new URL(url);return {ok:true,json:async()=>({
+      latitude:Number(u.searchParams.get('latitude')),
+      longitude:Number(u.searchParams.get('longitude')),
+      city:'Ashdod',countryName:'Israel'})};}});
+  assert.deepEqual(await resolveMapCity(ashkelon,{lookup:resolve,defer:()=>{}}),
+    {city:'Ashdod',state:'LOOKUP'});
+});
+
+test('map-city deadline covers a cold provider lookup within the client budget',()=>{
+  // 400ms shared-cache read + 3500ms provider timeout must fit, and the
+  // client's tightest budget is 4500ms.
+  assert.ok(MAP_CITY_DEADLINE_MS>=3900 && MAP_CITY_DEADLINE_MS<4500,
+    `deadline ${MAP_CITY_DEADLINE_MS}ms`);
 });
